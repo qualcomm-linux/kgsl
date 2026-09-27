@@ -39,7 +39,27 @@ struct a6xx_device {
 	struct a6xx_rgmu_device rgmu;
 	/** @adreno_dev: Container for the generic adreno device */
 	struct adreno_device adreno_dev;
+	/** @capturescript: Memdesc for crash dump capture script */
+	struct kgsl_memdesc *capturescript;
+	/** @crashdump_registers: Memdesc for crash dump register buffer */
+	struct kgsl_memdesc *crashdump_registers;
+	/** @crash_dump_valid: Flag indicating crash dump validity */
+	bool crash_dump_valid;
+	/** @cd_reg_end: Pointer to end of crash dump register data */
+	u32 *cd_reg_end;
 };
+
+/**
+ * to_a6xx_device - return the a6xx_device struct for a given adreno_device
+ * @adreno_dev: An Adreno GPU device handle
+ *
+ * Returns:
+ * A pointer to the a6xx_device struct
+ */
+static inline struct a6xx_device *to_a6xx_device(struct adreno_device *adreno_dev)
+{
+	return container_of(adreno_dev, struct a6xx_device, adreno_dev);
+}
 
 /**
  * struct adreno_a6xx_core - a6xx specific GPU core definitions

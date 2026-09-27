@@ -163,6 +163,8 @@ struct gen7_snapshot_block_list {
 };
 
 struct gen7_trace_buffer_info {
+	/** @tmc_virt: Kernel virtual address of the QDSS TMC register block */
+	void __iomem *tmc_virt;
 	u16 dbgc_ctrl;
 	u16 segment;
 	u16 granularity;

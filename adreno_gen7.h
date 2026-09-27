@@ -45,7 +45,27 @@ struct gen7_device {
 	u32 aperture;
 	/** @ext_pwrup_list_len: External pwrup reglist length */
 	u16 ext_pwrup_list_len;
+	/** @capturescript: Memdesc for crash dump capture script */
+	struct kgsl_memdesc *capturescript;
+	/** @crashdump_registers: Memdesc for crash dump register buffer */
+	struct kgsl_memdesc *crashdump_registers;
+	/** @cd_reg_end: Pointer to end of crash dump register data */
+	u32 *cd_reg_end;
+	/** @crashdump_timedout: Flag if crash dump timed out */
+	bool crashdump_timedout;
 };
+
+/**
+ * to_gen7_device - return the gen7_device struct for a given adreno_device
+ * @adreno_dev: An Adreno GPU device handle
+ *
+ * Returns:
+ * A pointer to the gen7_device struct
+ */
+static inline struct gen7_device *to_gen7_device(struct adreno_device *adreno_dev)
+{
+	return container_of(adreno_dev, struct gen7_device, adreno_dev);
+}
 
 /**
  * struct gen7_pwrup_extlist - container for powerup external reglist
