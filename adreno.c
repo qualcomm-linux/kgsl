@@ -1910,12 +1910,6 @@ static void adreno_setup_device(struct adreno_device *adreno_dev)
 				adreno_dev->gpucore->uche_gmem_alignment);
 }
 
-static const struct of_device_id adreno_component_match[] = {
-	{ .compatible = "qcom,adreno-gmu" },
-	{ .compatible = "qcom,adreno-rgmu" },
-	{},
-};
-
 static const struct of_device_id adreno_component_match_legacy[] = {
 	{ .compatible = "qcom,gen8-gmu" },
 	{ .compatible = "qcom,gen7-gmu" },
@@ -4844,17 +4838,27 @@ static void _release_of(struct device *dev, void *data)
 	of_node_put(data);
 }
 
-static void adreno_add_components(struct device *dev,
-		struct component_match **match, const struct of_device_id *matches)
+static void adreno_add_components(struct device *dev, struct component_match **match)
 {
 	struct device_node *node;
 
 	/*
-	 * Add kgsl-smmu, context banks and gmu as components, if supported.
-	 * Master bind (adreno_bind) will be called only once all added
-	 * components are available.
+	 * Standard binding: the GMU is the only component. Use the "qcom,gmu"
+	 * phandle so that each GPU binds only its own GMU.
 	 */
-	for_each_matching_node(node, matches) {
+	if (of_device_is_compatible(dev->of_node, "qcom,adreno")) {
+		node = of_parse_phandle(dev->of_node, "qcom,gmu", 0);
+		if (node && of_device_is_available(node)) {
+			component_match_add_release(dev, match, _release_of, _compare_of, node);
+		} else {
+			dev_err(dev, "qcom,gmu phandle is missing or the GMU is disabled\n");
+			of_node_put(node);
+		}
+		return;
+	}
+
+	/* Legacy binding supports a single GPU, so scan all nodes */
+	for_each_matching_node(node, adreno_component_match_legacy) {
 		if (!of_device_is_available(node))
 			continue;
 
@@ -4865,31 +4869,27 @@ static void adreno_add_components(struct device *dev,
 static int adreno_probe(struct platform_device *pdev)
 {
 	struct component_match *match = NULL;
-	const struct of_device_id *matches = adreno_component_match_legacy;
 
 	/*
 	 * Let us say there are two devices. One with "qcom,adreno" compatible
 	 * and one with "qcom,kgsl-3d0" or "qcom,kgsl" compatible. In this case
 	 * probe only the device with legacy compatible strings and return
-	 * error for the device with "qcom,adreno". Also choose the match table
-	 * accordingly.
+	 * error for the device with "qcom,adreno".
 	 */
 	if (of_device_is_compatible(pdev->dev.of_node, "qcom,adreno")) {
 		if (kgsl_is_compatible_node_available("qcom,kgsl") ||
 				kgsl_is_compatible_node_available("qcom,kgsl-3d0"))
 			return -ENODEV;
-		matches = adreno_component_match;
 	}
 
 	/*
 	 * With standard DT bindings, there is no component to match
-	 * from adreno_component_match list for no GMU targets. Invoke
-	 * adreno_bind directly in this case.
+	 * for no GMU targets. Invoke adreno_bind directly in this case.
 	 */
 	if (is_gmu_wrapper_available(pdev->dev.of_node))
 		return adreno_bind(&pdev->dev);
 
-	adreno_add_components(&pdev->dev, &match, matches);
+	adreno_add_components(&pdev->dev, &match);
 
 	if (!match)
 		return -ENODEV;
