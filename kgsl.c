@@ -5091,8 +5091,11 @@ static void _unregister_device(struct kgsl_device *device)
 {
 	int minor;
 
-	if (device->gpu_sysfs_kobj.state_initialized)
+	if (device->gpu_sysfs_kobj.state_initialized) {
+		if (!device->id)
+			sysfs_remove_link(kernel_kobj, "gpu");
 		kobject_put(&device->gpu_sysfs_kobj);
+	}
 
 	mutex_lock(&kgsl_driver.devlock);
 	for (minor = 0; minor < ARRAY_SIZE(kgsl_driver.devp); minor++) {
@@ -5209,7 +5212,11 @@ static int _register_device(struct kgsl_device *device)
 	set_dma_ops(device->dev, NULL);
 
 	WARN_ON(kobject_init_and_add(&device->gpu_sysfs_kobj, &kgsl_gpu_sysfs_ktype,
-		kernel_kobj, "gpu"));
+		kernel_kobj, "gpu%u", device->id));
+
+	/* Keep /sys/kernel/gpu as a link to /sys/kernel/gpu0 for existing users */
+	if (!device->id && device->gpu_sysfs_kobj.state_in_sysfs)
+		WARN_ON(sysfs_create_link(kernel_kobj, &device->gpu_sysfs_kobj, "gpu"));
 
 	return 0;
 }

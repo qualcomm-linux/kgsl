@@ -9,8 +9,6 @@
 #include "adreno.h"
 #include "kgsl_pwrscale.h"
 
-extern struct dentry *kgsl_debugfs_dir;
-
 static void set_isdb(struct adreno_device *adreno_dev, void *priv)
 {
 	set_bit(ADRENO_DEVICE_ISDB_ENABLED, &adreno_dev->priv);
@@ -809,7 +807,7 @@ void adreno_debugfs_init(struct adreno_device *adreno_dev)
 			    &_active_count_fops);
 	adreno_dev->ctx_d_debugfs = debugfs_create_dir("ctx",
 							device->d_debugfs);
-	snapshot_dir = debugfs_lookup("snapshot", kgsl_debugfs_dir);
+	snapshot_dir = debugfs_lookup("snapshot", device->d_debugfs);
 
 	if (!IS_ERR_OR_NULL(snapshot_dir))
 		debugfs_create_file("coop_reset", 0644, snapshot_dir, device,

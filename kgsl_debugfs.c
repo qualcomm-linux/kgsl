@@ -124,6 +124,7 @@ void kgsl_pool_init_debugfs(struct dentry *pool_debugfs,
 void kgsl_device_debugfs_init(struct kgsl_device *device)
 {
 	struct dentry *snapshot_dir;
+	char target[32];
 
 	if (IS_ERR_OR_NULL(kgsl_debugfs_dir))
 		return;
@@ -134,13 +135,26 @@ void kgsl_device_debugfs_init(struct kgsl_device *device)
 	debugfs_create_file("globals", 0444, device->d_debugfs, device,
 		&globals_fops);
 
-	snapshot_dir = debugfs_create_dir("snapshot", kgsl_debugfs_dir);
+	snapshot_dir = debugfs_create_dir("snapshot", device->d_debugfs);
 	debugfs_create_file("break_isdb", 0644, snapshot_dir, device,
 		&_isdb_fops);
+
+	/* Keep kgsl/snapshot as a link to kgsl-3d0/snapshot for existing users */
+	if (!device->id) {
+		snprintf(target, sizeof(target), "%s/snapshot", device->name);
+		debugfs_create_symlink("snapshot", kgsl_debugfs_dir, target);
+	}
 }
 
 void kgsl_device_debugfs_close(struct kgsl_device *device)
 {
+	if (!device->id && !IS_ERR_OR_NULL(kgsl_debugfs_dir)) {
+		struct dentry *link = debugfs_lookup("snapshot", kgsl_debugfs_dir);
+
+		debugfs_remove(link);
+		dput(link);
+	}
+
 	debugfs_remove_recursive(device->d_debugfs);
 }
 
