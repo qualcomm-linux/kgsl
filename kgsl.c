@@ -5169,21 +5169,12 @@ static int _register_device(struct kgsl_device *device)
 	int minor, ret;
 	dev_t dev;
 
-	/* Find a minor for the device */
+	/* The minor is the device id so that the minor, name and id all match */
+	minor = device->id;
 
 	mutex_lock(&kgsl_driver.devlock);
-	for (minor = 0; minor < ARRAY_SIZE(kgsl_driver.devp); minor++) {
-		if (kgsl_driver.devp[minor] == NULL) {
-			kgsl_driver.devp[minor] = device;
-			break;
-		}
-	}
+	kgsl_driver.devp[minor] = device;
 	mutex_unlock(&kgsl_driver.devlock);
-
-	if (minor == ARRAY_SIZE(kgsl_driver.devp)) {
-		pr_err("kgsl: minor devices exhausted\n");
-		return -ENODEV;
-	}
 
 	/* Create the device */
 	dev = MKDEV(MAJOR(kgsl_driver.major), minor);

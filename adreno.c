@@ -1805,11 +1805,64 @@ static const struct kgsl_regmap_ops adreno_regmap_ops = {
 
 static const struct kgsl_functable adreno_functable;
 
+static int adreno_get_reg_base(struct device_node *node, resource_size_t *base)
+{
+	struct resource res;
+	int index, ret;
+
+	index = of_property_match_string(node, "reg-names", "kgsl_3d0_reg_memory");
+	if (index < 0)
+		return index;
+
+	ret = of_address_to_resource(node, index, &res);
+	if (ret)
+		return ret;
+
+	*base = res.start;
+	return 0;
+}
+
+/*
+ * The device index is the number of available GPU nodes whose register base
+ * is lower than the base of this GPU. It only depends on the device tree, so
+ * it stays the same across deferred probes and does not depend on the order
+ * in which the GPUs bind. A single GPU always gets index 0.
+ */
+static int adreno_get_device_index(struct platform_device *pdev)
+{
+	struct device_node *node = pdev->dev.of_node;
+	struct device_node *peer;
+	resource_size_t base, peer_base;
+	int index = 0, ret;
+
+	ret = adreno_get_reg_base(node, &base);
+	if (ret)
+		return ret;
+
+	for_each_matching_node(peer, adreno_match_table) {
+		if (peer == node || !of_device_is_available(peer))
+			continue;
+
+		if (adreno_get_reg_base(peer, &peer_base))
+			continue;
+
+		if (peer_base < base)
+			index++;
+	}
+
+	if (index >= KGSL_DEVICE_MAX) {
+		dev_err(&pdev->dev, "GPU index %d exceeds the maximum of %d GPUs\n",
+			index, KGSL_DEVICE_MAX);
+		return -ENODEV;
+	}
+
+	return index;
+}
+
 static void adreno_setup_device(struct adreno_device *adreno_dev)
 {
 	u32 i;
 
-	adreno_dev->dev.name = "kgsl-3d0";
 	adreno_dev->dev.ftbl = &adreno_functable;
 
 	init_completion(&adreno_dev->dev.hwaccess_gate);
@@ -2125,6 +2178,17 @@ int adreno_device_probe(struct platform_device *pdev,
 
 	device->pdev = pdev;
 	adreno_dev->zap_enabled = adreno_check_zap_enabled(device);
+
+	status = adreno_get_device_index(pdev);
+	if (status < 0)
+		goto err;
+
+	device->id = status;
+	device->name = devm_kasprintf(dev, GFP_KERNEL, "kgsl-3d%d", status);
+	if (!device->name) {
+		status = -ENOMEM;
+		goto err;
+	}
 
 	adreno_update_soc_hw_revision_quirks(adreno_dev, pdev);
 
