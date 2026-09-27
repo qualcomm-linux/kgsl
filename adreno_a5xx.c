@@ -8,7 +8,6 @@
 #include <linux/delay.h>
 #include <linux/firmware.h>
 #include <linux/of.h>
-#include <linux/of_device.h>
 #include <linux/version.h>
 #if IS_ENABLED(CONFIG_QCOM_SCM_ADDON)
 #include <linux/firmware/qcom/qcom_scm_addon.h>
@@ -73,10 +72,9 @@ static int a5xx_probe(struct platform_device *pdev,
 	struct kgsl_device *device;
 	int ret;
 
-	adreno_dev = (struct adreno_device *)
-		of_device_get_match_data(&pdev->dev);
-
-	memset(adreno_dev, 0, sizeof(*adreno_dev));
+	adreno_dev = devm_kzalloc(&pdev->dev, sizeof(*adreno_dev), GFP_KERNEL);
+	if (!adreno_dev)
+		return -ENOMEM;
 
 	adreno_dev->gpucore = gpucore;
 	adreno_dev->chipid = chipid;

@@ -102,7 +102,6 @@ static unsigned int counter_delta(struct kgsl_device *device,
 static struct device_node *
 	adreno_get_gpu_model_node(struct platform_device *pdev);
 
-static struct adreno_device device_3d0;
 static bool adreno_preemption_enable;
 static u32 kgsl_gpu_sku_override = U32_MAX;
 static u32 kgsl_gpu_speed_bin_override = U32_MAX;
@@ -909,9 +908,9 @@ adreno_identify_gpu(struct platform_device *pdev, u32 *chipid)
 }
 
 static const struct of_device_id adreno_match_table[] = {
-	{ .compatible = "qcom,kgsl-3d0", .data = &device_3d0 },
-	{ .compatible = "qcom,kgsl", .data = &device_3d0 },
-	{ .compatible = "qcom,adreno", .data = &device_3d0 },
+	{ .compatible = "qcom,kgsl-3d0" },
+	{ .compatible = "qcom,kgsl" },
+	{ .compatible = "qcom,adreno" },
 	{ },
 };
 
