@@ -1140,7 +1140,7 @@ static void build_hub_opp_table(struct kgsl_device *device)
 	struct device_node *opp_table, *opp;
 	int i = 0;
 
-	opp_table = of_find_node_by_name(NULL, "hub_opp_table");
+	opp_table = of_get_child_by_name(gmu->pdev->dev.of_node, "hub_opp_table");
 	if (!opp_table)
 		goto err;
 
