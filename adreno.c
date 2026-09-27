@@ -515,6 +515,7 @@ void adreno_touch_wake(struct kgsl_device *device)
 		schedule_work(&adreno_dev->input_work);
 }
 
+#ifdef CONFIG_INPUT
 /*
  * Process input events and schedule work if needed.  At this point we are only
  * interested in groking EV_ABS touchscreen events
@@ -529,7 +530,6 @@ static void adreno_input_event(struct input_handle *handle, unsigned int type,
 		adreno_touch_wake(device);
 }
 
-#ifdef CONFIG_INPUT
 static int adreno_input_connect(struct input_handler *handler,
 		struct input_dev *dev, const struct input_device_id *id)
 {
@@ -565,14 +565,6 @@ static void adreno_input_disconnect(struct input_handle *handle)
 	input_unregister_handle(handle);
 	kfree(handle);
 }
-#else
-static int adreno_input_connect(struct input_handler *handler,
-		struct input_dev *dev, const struct input_device_id *id)
-{
-	return 0;
-}
-static void adreno_input_disconnect(struct input_handle *handle) {}
-#endif
 
 /*
  * We are only interested in EV_ABS events so only register handlers for those
@@ -589,14 +581,7 @@ static const struct input_device_id adreno_input_ids[] = {
 	},
 	{ },
 };
-
-static struct input_handler adreno_input_handler = {
-	.event = adreno_input_event,
-	.connect = adreno_input_connect,
-	.disconnect = adreno_input_disconnect,
-	.name = "kgsl",
-	.id_table = adreno_input_ids,
-};
+#endif
 
 /*
  * _soft_reset() - Soft reset GPU
@@ -2366,13 +2351,19 @@ int adreno_device_probe(struct platform_device *pdev,
 
 	if (!of_property_read_bool(pdev->dev.of_node,
 			"qcom,disable-wake-on-touch")) {
-		adreno_input_handler.private = device;
+		adreno_dev->input_handler.event = adreno_input_event;
+		adreno_dev->input_handler.connect = adreno_input_connect;
+		adreno_dev->input_handler.disconnect = adreno_input_disconnect;
+		adreno_dev->input_handler.name = kgsl_per_device_name(adreno_dev->input_name,
+			sizeof(adreno_dev->input_name), "kgsl", device->id);
+		adreno_dev->input_handler.id_table = adreno_input_ids;
+		adreno_dev->input_handler.private = device;
 		/*
 		 * It isn't fatal if we cannot register the input handler.  Sad,
 		 * perhaps, but not fatal
 		 */
-		if (input_register_handler(&adreno_input_handler)) {
-			adreno_input_handler.private = NULL;
+		if (input_register_handler(&adreno_dev->input_handler)) {
+			adreno_dev->input_handler.private = NULL;
 			dev_err(device->dev,
 				     "Unable to register the input handler\n");
 		}
@@ -2473,8 +2464,8 @@ static void adreno_unbind(struct device *dev)
 		gpudev->remove(adreno_dev);
 
 #ifdef CONFIG_INPUT
-	if (adreno_input_handler.private)
-		input_unregister_handler(&adreno_input_handler);
+	if (adreno_dev->input_handler.private)
+		input_unregister_handler(&adreno_dev->input_handler);
 #endif
 
 	kgsl_qcom_va_md_unregister(device);
