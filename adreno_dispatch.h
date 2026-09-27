@@ -78,6 +78,8 @@ struct adreno_dispatcher {
 	struct llist_head requeue[16];
 	struct kobject kobj;
 	struct completion idle_gate;
+	/** @jobs_cache: Per-device kmem_cache for dispatch jobs */
+	struct kmem_cache *jobs_cache;
 };
 
 enum adreno_dispatcher_flags {

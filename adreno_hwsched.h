@@ -149,6 +149,10 @@ struct adreno_hwsched {
 	struct work_struct lsr_check_ws;
 	/** @hw_fence: Container for the hw fences instance */
 	struct kmem_cache *hw_fence_cache;
+	/** @jobs_cache: Per-device kmem_cache for dispatch jobs */
+	struct kmem_cache *jobs_cache;
+	/** @obj_cache: Per-device kmem_cache for command list objects */
+	struct kmem_cache *obj_cache;
 	/**
 	 * @submission_seqnum: Sequence number for sending submissions to GMU context queues or
 	 * dispatch queues
