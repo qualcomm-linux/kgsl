@@ -13,6 +13,7 @@
 #include "adreno_gen7_6_0_snapshot.h"
 #include "adreno_gen7_9_0_snapshot.h"
 #include "adreno_gen7_11_0_snapshot.h"
+#include "adreno_gen7_13_0_snapshot.h"
 #include "adreno_gen7_14_0_snapshot.h"
 #include "adreno_gen7_15_0_snapshot.h"
 #include "adreno_gen7_17_0_snapshot.h"
@@ -192,17 +193,20 @@ const struct gen7_snapshot_block_list gen7_13_0_snapshot_block_list = {
 	.gbif_debugbus_blocks_len = ARRAY_SIZE(gen7_9_0_gbif_debugbus_blocks),
 	.cx_debugbus_blocks = gen7_9_0_cx_debugbus_blocks,
 	.cx_debugbus_blocks_len = ARRAY_SIZE(gen7_9_0_cx_debugbus_blocks),
-	.gmu_regs = gen7_9_0_gmu_registers,
-	.gmu_gx_regs = gen7_9_0_gmugx_registers,
-	.rscc_regs = gen7_9_0_rscc_registers,
-	.reg_list = gen7_9_0_reg_list,
-	.cx_misc_regs = gen7_9_0_cx_misc_registers,
+	.external_core_regs = gen7_13_0_external_core_regs,
+	.num_external_core_regs = ARRAY_SIZE(gen7_13_0_external_core_regs),
+	.gmu_regs = gen7_13_0_gmucx_registers,
+	.gmu_ao_regs = gen7_13_0_gmu_ao_registers,
+	.gmu_gx_regs = gen7_13_0_gmugx_snapshot_registers,
+	.rscc_regs = gen7_13_0_rscc_rsc_registers,
+	.reg_list = gen7_13_0_reg_list,
+	.cx_misc_regs = gen7_13_0_cx_misc_registers,
 	.shader_blocks = gen7_9_0_shader_blocks,
 	.num_shader_blocks = ARRAY_SIZE(gen7_9_0_shader_blocks),
 	.clusters = gen7_9_0_clusters,
 	.num_clusters = ARRAY_SIZE(gen7_9_0_clusters),
-	.sptp_clusters = gen7_9_0_sptp_clusters,
-	.num_sptp_clusters = ARRAY_SIZE(gen7_9_0_sptp_clusters),
+	.sptp_clusters = gen7_13_0_sptp_clusters,
+	.num_sptp_clusters = ARRAY_SIZE(gen7_13_0_sptp_clusters),
 	.post_crashdumper_regs = gen7_0_0_post_crashdumper_registers,
 	.index_registers = gen7_9_0_cp_indexed_reg_list,
 	.index_registers_len = ARRAY_SIZE(gen7_9_0_cp_indexed_reg_list),
