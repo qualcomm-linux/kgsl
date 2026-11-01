@@ -2837,7 +2837,7 @@ int adreno_hwsched_wait_ack_completion(struct adreno_device *adreno_dev,
 	int rc;
 	/* Only allow a single log in a second */
 	static DEFINE_RATELIMIT_STATE(_rs, HZ, 1);
-	static u32 unprocessed, processed;
+	struct adreno_hwsched *hwsched = &adreno_dev->hwsched;
 	const struct adreno_gpudev *gpudev = ADRENO_GPU_DEVICE(adreno_dev);
 	u64 start, end;
 
@@ -2853,8 +2853,8 @@ int adreno_hwsched_wait_ack_completion(struct adreno_device *adreno_dev,
 		 * If an ack goes unprocessed, keep track of processed and unprocessed acks
 		 * because we may not log each unprocessed ack due to ratelimiting
 		 */
-		if (unprocessed)
-			processed++;
+		if (hwsched->ack_unprocessed)
+			hwsched->ack_processed++;
 		return 0;
 	}
 
@@ -2866,11 +2866,11 @@ int adreno_hwsched_wait_ack_completion(struct adreno_device *adreno_dev,
 	process_msgq(adreno_dev);
 	end = gpudev->read_alwayson(adreno_dev);
 	if (completion_done(&ack->complete)) {
-		unprocessed++;
+		hwsched->ack_unprocessed++;
 		if (__ratelimit(&_rs))
 			dev_err(dev, "Ack unprocessed for id:%d sequence=%d count=%d/%d ticks=0x%llx/0x%llx\n",
 				MSG_HDR_GET_ID(ack->sent_hdr), MSG_HDR_GET_SEQNUM(ack->sent_hdr),
-				unprocessed, processed, start, end);
+				hwsched->ack_unprocessed, hwsched->ack_processed, start, end);
 		return 0;
 	}
 

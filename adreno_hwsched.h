@@ -161,6 +161,10 @@ struct adreno_hwsched {
 	bool recurring_active;
 	/** @global_ctxt_ts: Last timestamp used on the global context */
 	u32 global_ctxt_ts;
+	/** @ack_unprocessed: Number of acks found only after the wait timed out */
+	u32 ack_unprocessed;
+	/** @ack_processed: Number of acks received in time after the first unprocessed one */
+	u32 ack_processed;
 	/** @lsr_timer: Timer struct to schedule lsr work */
 	struct timer_list lsr_timer;
 	/** @lsr_check_ws: Lsr work to update power stats */
