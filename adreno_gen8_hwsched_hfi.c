@@ -42,8 +42,6 @@
  */
 #define GMU_BUF_ADDR(md) ((md.gmuaddr) + (md.size >> 1))
 
-struct pending_cmd gen8_hw_fence_ack;
-
 struct gen8_hwsched_hfi *to_gen8_hwsched_hfi(
 	struct adreno_device *adreno_dev)
 {
@@ -997,10 +995,9 @@ static void process_hw_fence_ack(struct adreno_device *adreno_dev, u32 *rcvd)
 	spin_lock(&hwf->lock);
 
 	/* If this ack is being waited on, we don't need to touch the unack count */
-	if (gen8_hw_fence_ack.sent_hdr &&
-	    CMP_HFI_ACK_HDR(gen8_hw_fence_ack.sent_hdr, rcvd[1])) {
+	if (hfi->hw_fence_ack.sent_hdr && CMP_HFI_ACK_HDR(hfi->hw_fence_ack.sent_hdr, rcvd[1])) {
 		spin_unlock(&hwf->lock);
-		complete(&gen8_hw_fence_ack.complete);
+		complete(&hfi->hw_fence_ack.complete);
 		return;
 	}
 
@@ -3478,6 +3475,7 @@ int gen8_send_hw_fence_hfi_wait_ack(struct adreno_device *adreno_dev,
 	struct adreno_hw_fence_entry *entry, u64 flags)
 {
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
+	struct gen8_hwsched_hfi *hfi = to_gen8_hwsched_hfi(adreno_dev);
 	struct adreno_hwsched_hw_fence *hwf = &adreno_dev->hwsched.hw_fence;
 	int ret = 0;
 	u32 seqnum;
@@ -3488,13 +3486,13 @@ int gen8_send_hw_fence_hfi_wait_ack(struct adreno_device *adreno_dev,
 
 	spin_lock(&hwf->lock);
 
-	init_completion(&gen8_hw_fence_ack.complete);
+	init_completion(&hfi->hw_fence_ack.complete);
 
 	entry->cmd.flags |= flags;
 	seqnum = atomic_inc_return(&hwf->seqnum);
 	entry->cmd.hdr = MSG_HDR_SET_SEQNUM_SIZE(entry->cmd.hdr, seqnum, sizeof(entry->cmd) >> 2);
 
-	gen8_hw_fence_ack.sent_hdr = entry->cmd.hdr;
+	hfi->hw_fence_ack.sent_hdr = entry->cmd.hdr;
 
 	/*
 	 * We don't need to increment the unack count here as we are waiting for the ack for
@@ -3508,17 +3506,17 @@ int gen8_send_hw_fence_hfi_wait_ack(struct adreno_device *adreno_dev,
 		goto done;
 
 	ret = adreno_hwsched_wait_ack_completion(adreno_dev,
-		GMU_PDEV_DEV(device), &gen8_hw_fence_ack,
+		GMU_PDEV_DEV(device), &hfi->hw_fence_ack,
 		gen8_hwsched_process_msgq);
 	if (ret)
 		goto done;
 
-	ret = _check_hw_fence_ack_failure(device, gen8_hw_fence_ack.results);
+	ret = _check_hw_fence_ack_failure(device, hfi->hw_fence_ack.results);
 	if (ret)
 		gmu_core_fault_snapshot(device, GMU_FAULT_HW_FENCE);
 
 done:
-	memset(&gen8_hw_fence_ack, 0x0, sizeof(gen8_hw_fence_ack));
+	memset(&hfi->hw_fence_ack, 0x0, sizeof(hfi->hw_fence_ack));
 	return ret;
 }
 
