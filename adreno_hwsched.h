@@ -114,6 +114,18 @@ struct adreno_dcvs_tunable {
 };
 
 /**
+ * struct dq_info - Dispatch queue info per RB level
+ * @max_dq: Maximum number of dispatch queues per RB level
+ * @base_dq_id: Base dqid for level
+ * @offset: Next dqid to use for roundrobin context assignment
+ */
+struct dq_info {
+	u32 max_dq;
+	u32 base_dq_id;
+	u32 offset;
+};
+
+/**
  * struct adreno_hwsched - Container for the hardware scheduler
  */
 struct adreno_hwsched {

@@ -38,14 +38,7 @@
 		.write_index = 0, \
 }
 
-static struct dq_info {
-	/** @max_dq: Maximum number of dispatch queues per RB level */
-	u32 max_dq;
-	/** @base_dq_id: Base dqid for level */
-	u32 base_dq_id;
-	/** @offset: Next dqid to use for roundrobin context assignment */
-	u32 offset;
-} a6xx_hfi_dqs[KGSL_PRIORITY_MAX_RB_LEVELS] = {
+static const struct dq_info a6xx_hfi_dqs_template[KGSL_PRIORITY_MAX_RB_LEVELS] = {
 	{ 4, 0, }, /* RB0 */
 	{ 4, 4, }, /* RB1 */
 	{ 3, 8, }, /* RB2 */
@@ -1231,6 +1224,9 @@ int a6xx_hwsched_hfi_probe(struct adreno_device *adreno_dev)
 	struct a6xx_hwsched_hfi *hw_hfi = to_a6xx_hwsched_hfi(adreno_dev);
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 
+	/* Initialize per-device DQ table from const template */
+	memcpy(hw_hfi->dqs, a6xx_hfi_dqs_template, sizeof(hw_hfi->dqs));
+
 	/* Try with "hfi" irq first. Use Fallback legacy name "kgsl_hfi_irq" if not found. */
 	gmu->hfi.irq = kgsl_request_irq(GMU_PDEV(device), "hfi", "kgsl_hfi_irq", -EINVAL,
 		a6xx_hwsched_hfi_handler, adreno_dev);
@@ -1259,9 +1255,10 @@ void a6xx_hwsched_hfi_remove(struct adreno_device *adreno_dev)
 		kthread_stop(hw_hfi->f2h_task);
 }
 
-static u32 get_next_dq(u32 priority)
+static u32 get_next_dq(struct adreno_device *adreno_dev, u32 priority)
 {
-	struct dq_info *info = &a6xx_hfi_dqs[priority];
+	struct a6xx_hwsched_hfi *hfi = to_a6xx_hwsched_hfi(adreno_dev);
+	struct dq_info *info = &hfi->dqs[priority];
 	u32 next = info->base_dq_id + info->offset;
 
 	info->offset = (info->offset + 1) % info->max_dq;
@@ -1269,11 +1266,11 @@ static u32 get_next_dq(u32 priority)
 	return next;
 }
 
-static u32 get_dq_id(struct kgsl_context *context)
+static u32 get_dq_id(struct adreno_device *adreno_dev, struct kgsl_context *context)
 {
 	u32 level = adreno_get_level(context);
 
-	return get_next_dq(level);
+	return get_next_dq(adreno_dev, level);
 }
 
 static int send_context_register(struct adreno_device *adreno_dev,
@@ -1362,7 +1359,7 @@ static int hfi_context_register(struct adreno_device *adreno_dev,
 	}
 
 	context->gmu_registered = true;
-	context->gmu_dispatch_queue = get_dq_id(context);
+	context->gmu_dispatch_queue = get_dq_id(adreno_dev, context);
 
 	return 0;
 }

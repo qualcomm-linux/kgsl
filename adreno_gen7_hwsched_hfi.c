@@ -38,19 +38,14 @@
 		.write_index = 0, \
 }
 
-static struct dq_info {
-	/** @max_dq: Maximum number of dispatch queues per RB level */
-	u32 max_dq;
-	/** @base_dq_id: Base dqid for level */
-	u32 base_dq_id;
-	/** @offset: Next dqid to use for roundrobin context assignment */
-	u32 offset;
-} gen7_hfi_dqs[KGSL_PRIORITY_MAX_RB_LEVELS] = {
+static const struct dq_info gen7_hfi_dqs_template[KGSL_PRIORITY_MAX_RB_LEVELS] = {
 	{ 4, 0, }, /* RB0 */
 	{ 4, 4, }, /* RB1 */
 	{ 3, 8, }, /* RB2 */
 	{ 3, 11, }, /* RB3 */
-}, gen7_hfi_dqs_lpac[KGSL_PRIORITY_MAX_RB_LEVELS + 1] = {
+};
+
+static const struct dq_info gen7_hfi_dqs_lpac_template[KGSL_PRIORITY_MAX_RB_LEVELS + 1] = {
 	{ 4, 0, }, /* RB0 */
 	{ 4, 4, }, /* RB1 */
 	{ 3, 8, }, /* RB2 */
@@ -2471,6 +2466,10 @@ int gen7_hwsched_hfi_probe(struct adreno_device *adreno_dev)
 	struct gen7_gmu_device *gmu = to_gen7_gmu(adreno_dev);
 	struct gen7_hwsched_hfi *hw_hfi = to_gen7_hwsched_hfi(adreno_dev);
 
+	/* Initialize per-device DQ tables from const templates */
+	memcpy(hw_hfi->dqs, gen7_hfi_dqs_template, sizeof(hw_hfi->dqs));
+	memcpy(hw_hfi->dqs_lpac, gen7_hfi_dqs_lpac_template, sizeof(hw_hfi->dqs_lpac));
+
 	gmu->hfi.irq = kgsl_request_irq(GMU_PDEV(device), "hfi", NULL, -EINVAL,
 		gen7_hwsched_hfi_handler, adreno_dev);
 
@@ -2516,14 +2515,15 @@ static void init_gmu_context_queue(struct adreno_context *drawctxt)
 
 static u32 get_dq_id(struct adreno_device *adreno_dev, struct kgsl_context *context)
 {
+	struct gen7_hwsched_hfi *hfi = to_gen7_hwsched_hfi(adreno_dev);
 	struct dq_info *info;
 	u32 next;
 	u32 priority = adreno_get_level(context);
 
 	if (adreno_dev->lpac_enabled)
-		info = &gen7_hfi_dqs_lpac[priority];
+		info = &hfi->dqs_lpac[priority];
 	else
-		info = &gen7_hfi_dqs[priority];
+		info = &hfi->dqs[priority];
 
 	next = info->base_dq_id + info->offset;
 

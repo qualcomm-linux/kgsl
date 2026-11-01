@@ -26,6 +26,8 @@ struct a6xx_hwsched_hfi {
 	struct kgsl_memdesc *perfctr_scratch;
 	/** @msg_mutex: Mutex for accessing the msgq */
 	struct mutex msgq_mutex;
+	/** @dqs: Dispatch queue info per RB level */
+	struct dq_info dqs[KGSL_PRIORITY_MAX_RB_LEVELS];
 };
 
 struct kgsl_drawobj_cmd;
