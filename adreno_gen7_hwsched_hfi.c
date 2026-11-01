@@ -3858,11 +3858,10 @@ static int submit_global_ctxt_cmd(struct adreno_device *adreno_dev, u64 gpuaddr,
 		struct hfi_issue_ib issue_ib;
 	} cmd = {0};
 	u32 seqnum, cmd_size = sizeof(cmd);
-	static u32 ts;
 	int ret;
 
 	cmd.submit_cmd.ctxt_id = KGSL_GLOBAL_CTXT_ID;
-	cmd.submit_cmd.ts = ++ts;
+	cmd.submit_cmd.ts = ++hwsched->global_ctxt_ts;
 	cmd.submit_cmd.numibs = 1;
 
 	cmd.issue_ib.addr = gpuaddr;
