@@ -2113,7 +2113,7 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 {
 	int i, result, freq;
 	struct platform_device *pdev = device->pdev;
-	struct platform_device *gmu_wrapper_pdev = get_gmu_wrapper_pdev();
+	struct platform_device *gmu_wrapper_pdev = get_gmu_wrapper_pdev(pdev->dev.of_node);
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
 
 	result = _get_clocks(device);

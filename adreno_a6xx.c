@@ -2048,7 +2048,7 @@ static int a6xx_probe(struct platform_device *pdev,
 	 * for such targets. To handle the first case, add the "gmu" block to
 	 * the regmap if the wrapper device is present.
 	 */
-	gmu_wrapper_pdev = get_gmu_wrapper_pdev();
+	gmu_wrapper_pdev = get_gmu_wrapper_pdev(pdev->dev.of_node);
 
 	if (gmu_wrapper_pdev) {
 		struct resource *res;

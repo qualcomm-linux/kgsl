@@ -1271,7 +1271,8 @@ static int adreno_of_parse_pwrlevels(struct adreno_device *adreno_dev)
 	int ret;
 
 	/* Only handle the core clock for no GMU and RGMU targets */
-	if (is_gmu_wrapper_available() || ADRENO_GPUREV(adreno_dev) == ADRENO_REV_A612) {
+	if (is_gmu_wrapper_available(dev->of_node) ||
+			ADRENO_GPUREV(adreno_dev) == ADRENO_REV_A612) {
 		/*
 		 * This can only be done before devm_pm_opp_of_add_table(), or
 		 * dev_pm_opp_set_config() will WARN_ON()
@@ -2153,7 +2154,7 @@ static int adreno_bind_components(struct device *dev)
 	 * Note: with standard DT bindings, there are no components to bind
 	 * for no GMU targets, so skip invoking component_bind_all in this case.
 	 */
-	if (!is_gmu_wrapper_available())
+	if (!is_gmu_wrapper_available(dev->of_node))
 		return component_bind_all(dev, NULL);
 
 	return 0;
@@ -4885,7 +4886,7 @@ static int adreno_probe(struct platform_device *pdev)
 	 * from adreno_component_match list for no GMU targets. Invoke
 	 * adreno_bind directly in this case.
 	 */
-	if (is_gmu_wrapper_available())
+	if (is_gmu_wrapper_available(pdev->dev.of_node))
 		return adreno_bind(&pdev->dev);
 
 	adreno_add_components(&pdev->dev, &match, matches);
@@ -4900,7 +4901,7 @@ static int adreno_probe(struct platform_device *pdev)
 #if (KERNEL_VERSION(6, 10, 0) <= LINUX_VERSION_CODE)
 static void adreno_remove(struct platform_device *pdev)
 {
-	if (is_gmu_wrapper_available())
+	if (is_gmu_wrapper_available(pdev->dev.of_node))
 		adreno_unbind(&pdev->dev);
 	else
 		component_master_del(&pdev->dev, &adreno_ops);
@@ -4908,7 +4909,7 @@ static void adreno_remove(struct platform_device *pdev)
 #else
 static int adreno_remove(struct platform_device *pdev)
 {
-	if (is_gmu_wrapper_available())
+	if (is_gmu_wrapper_available(pdev->dev.of_node))
 		adreno_unbind(&pdev->dev);
 	else
 		component_master_del(&pdev->dev, &adreno_ops);

@@ -1393,28 +1393,26 @@ int gmu_core_hwsched_memory_init(struct kgsl_device *device)
 	return 0;
 }
 
-struct platform_device *get_gmu_wrapper_pdev(void)
+struct platform_device *get_gmu_wrapper_pdev(struct device_node *node)
 {
-	struct device_node *node;
+	struct device_node *gmu_node;
 	struct platform_device *pdev = NULL;
 
-	node = of_find_compatible_node(NULL, NULL, "qcom,adreno-gmu-wrapper");
-	if (!node)
+	gmu_node = of_parse_phandle(node, "qcom,gmu", 0);
+	if (!gmu_node)
 		return NULL;
 
-	if (!of_device_is_available(node)) {
-		of_node_put(node);
-		return NULL;
-	}
+	if (of_device_is_compatible(gmu_node, "qcom,adreno-gmu-wrapper") &&
+			of_device_is_available(gmu_node))
+		pdev = of_find_device_by_node(gmu_node);
 
-	pdev = of_find_device_by_node(node);
-	of_node_put(node);
+	of_node_put(gmu_node);
 	return pdev;
 }
 
-bool is_gmu_wrapper_available(void)
+bool is_gmu_wrapper_available(struct device_node *node)
 {
-	struct platform_device *pdev = get_gmu_wrapper_pdev();
+	struct platform_device *pdev = get_gmu_wrapper_pdev(node);
 
 	platform_device_put(pdev);
 

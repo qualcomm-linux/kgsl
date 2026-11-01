@@ -1012,17 +1012,21 @@ int gmu_core_hwsched_memory_init(struct kgsl_device *device);
 
 
 /**
- * get_gmu_wrapper_pdev() - Get the GMU wrapper platform device
+ * get_gmu_wrapper_pdev() - Get the GMU wrapper platform device of a GPU
+ * @node: GPU device node
  *
- * Return: pointer to the GMU wrapper pdev if found, NULL otherwise.
+ * Return: pointer to the GMU wrapper pdev referenced by the "qcom,gmu" phandle
+ * of @node if found, NULL otherwise.
  */
-struct platform_device *get_gmu_wrapper_pdev(void);
+struct platform_device *get_gmu_wrapper_pdev(struct device_node *node);
 
 /**
- * is_gmu_wrapper_available() - Check for the GMU wrapper device
+ * is_gmu_wrapper_available() - Check for the GMU wrapper device of a GPU
+ * @node: GPU device node
  *
- * Returns: true if GMU wrapper device exists and available in the DT, false otherwise.
+ * Returns: true if the "qcom,gmu" phandle of @node points to an available GMU
+ * wrapper device, false otherwise.
  */
-bool is_gmu_wrapper_available(void);
+bool is_gmu_wrapper_available(struct device_node *node);
 
 #endif /* __KGSL_GMU_CORE_H */
