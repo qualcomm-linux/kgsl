@@ -665,12 +665,12 @@ static u32 _fill_table_entry(struct hfi_table_entry *entry, u32 count,
 
 int gen7_hfi_send_gpu_perf_table(struct adreno_device *adreno_dev)
 {
+	struct gen7_gmu_device *gmu = to_gen7_gmu(adreno_dev);
 	/*
 	 * Buffer to store either hfi_table_cmd or hfi_dcvstable_cmd.
 	 * Current max size for either is 165 dwords.
 	 */
-	static u32 cmd_buf[200];
-	struct gen7_gmu_device *gmu = to_gen7_gmu(adreno_dev);
+	u32 *cmd_buf = gmu->perf_table_cmd;
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 	struct gen7_dcvs_table *tbl = &gmu->dcvs_table;
 	int ret = 0;

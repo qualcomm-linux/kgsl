@@ -597,7 +597,8 @@ int gen8_hfi_send_iff_pclx_feature_ctrl(struct adreno_device *adreno_dev)
 {
 	const struct adreno_gen8_core *gen8_core = to_gen8_core(adreno_dev);
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
-	static struct hfi_table_cmd *tbl_cmd;
+	struct gen8_gmu_device *gmu = to_gen8_gmu(adreno_dev);
+	struct hfi_table_cmd *tbl_cmd;
 	struct hfi_table_entry *entry;
 	u32 hdr_size, len;
 	int ret;
@@ -608,11 +609,13 @@ int gen8_hfi_send_iff_pclx_feature_ctrl(struct adreno_device *adreno_dev)
 	len = gen8_core->limits_mit_cfg->len;
 	hdr_size = sizeof(*tbl_cmd) + sizeof(*entry) + (len * sizeof(struct hfi_limits_mit_tbl));
 
-	if (!tbl_cmd) {
-		tbl_cmd = devm_kzalloc(&device->pdev->dev, hdr_size, GFP_KERNEL);
-		if (!tbl_cmd)
+	if (!gmu->limits_mit_cmd) {
+		gmu->limits_mit_cmd = devm_kzalloc(&device->pdev->dev, hdr_size, GFP_KERNEL);
+		if (!gmu->limits_mit_cmd)
 			return -ENOMEM;
 	}
+
+	tbl_cmd = gmu->limits_mit_cmd;
 
 	ret = gen8_hfi_send_feature_ctrl(adreno_dev, HFI_FEATURE_IFF_PCLX, 1, 0);
 	if (ret)
@@ -749,12 +752,12 @@ static u32 _fill_table_entry(struct hfi_table_entry *entry, u32 count,
 
 int gen8_hfi_send_gpu_perf_table(struct adreno_device *adreno_dev)
 {
+	struct gen8_gmu_device *gmu = to_gen8_gmu(adreno_dev);
 	/*
 	 * Buffer to store either hfi_table_cmd or hfi_dcvstable_cmd.
 	 * Current max size for either is 165 dwords.
 	 */
-	static u32 cmd_buf[200];
-	struct gen8_gmu_device *gmu = to_gen8_gmu(adreno_dev);
+	u32 *cmd_buf = gmu->perf_table_cmd;
 	struct gen8_dcvs_table *tbl = &gmu->dcvs_table;
 	struct hfi_table_cmd *cmd = (struct hfi_table_cmd *)&cmd_buf[0];
 	u32 dword_off;

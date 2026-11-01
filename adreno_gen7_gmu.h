@@ -80,6 +80,11 @@ struct gen7_gmu_device {
 	u32 switch_to_unsec_hdr;
 	/** @dcvs_table: Table for gpu dcvs levels */
 	struct gen7_dcvs_table dcvs_table;
+	/**
+	 * @perf_table_cmd: The perf table HFI command, either hfi_table_cmd or
+	 * hfi_dcvstable_cmd. The current max size of either is 165 dwords.
+	 */
+	u32 perf_table_cmd[200];
 };
 
 /* Helper function to get to gen7 gmu device from adreno device */

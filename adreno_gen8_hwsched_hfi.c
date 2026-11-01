@@ -2288,10 +2288,10 @@ static void warmboot_init_message_record_bitmask(struct adreno_device *adreno_de
 static int gen8_hfi_send_thermal_feature_ctrl(struct adreno_device *adreno_dev)
 {
 	const struct adreno_gen8_core *gen8_core = to_gen8_core(adreno_dev);
-	struct hfi_therm_profile_ctrl *therm;
+	const struct hfi_therm_profile_ctrl *therm;
 	const struct therm_tsens_en_cfg *tsens_en_cfg;
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
-	static struct hfi_thermaltable_cmd cmd = {0};
+	struct hfi_thermaltable_cmd *cmd = &(to_gen8_hwsched_hfi(adreno_dev)->therm_cmd);
 	u32 tsens_en_bits;
 	int ret;
 
@@ -2312,23 +2312,22 @@ static int gen8_hfi_send_thermal_feature_ctrl(struct adreno_device *adreno_dev)
 				"Invalid temperature sensor count %u\n", tsens_en_bits);
 		return -EINVAL;
 	}
-	/* Set a bit for each temperature sensor */
-	therm->tsens_en = BIT(tsens_en_bits) - 1;
-
 	ret = gen8_hfi_send_feature_ctrl(adreno_dev, HFI_FEATURE_THERMAL, 1, 0);
 	if (ret)
 		return ret;
 
-	if (cmd.version == 0) {
-		ret = CMD_MSG_HDR(cmd, H2F_MSG_THERM_TBL);
+	if (cmd->version == 0) {
+		ret = CMD_MSG_HDR(*cmd, H2F_MSG_THERM_TBL);
 		if (ret)
 			return ret;
 
-		cmd.version = 1;
-		memcpy(&cmd.ctrl, therm, sizeof(*therm));
+		cmd->version = 1;
+		memcpy(&cmd->ctrl, therm, sizeof(*therm));
+		/* Set a bit for each temperature sensor */
+		cmd->ctrl.tsens_en = BIT(tsens_en_bits) - 1;
 	}
 
-	return gen8_hfi_send_generic_req(adreno_dev, &cmd, sizeof(cmd));
+	return gen8_hfi_send_generic_req(adreno_dev, cmd, sizeof(*cmd));
 }
 
 static int gen8_hwsched_build_dcvs_table(struct adreno_device *adreno_dev)
