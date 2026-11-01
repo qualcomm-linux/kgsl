@@ -3814,17 +3814,20 @@ int gen8_hwsched_submit_drawobj(struct adreno_device *adreno_dev, struct kgsl_dr
 	struct hfi_submit_cmd *cmd;
 	struct adreno_submit_time time = {0};
 	struct adreno_context *drawctxt = ADRENO_CONTEXT(drawobj->context);
-	static void *cmdbuf;
+	struct adreno_hwsched *hwsched = &adreno_dev->hwsched;
+	void *cmdbuf;
 	struct gmu_context_queue_header *hdr = NULL;
 
-	if (cmdbuf == NULL) {
+	if (!hwsched->submit_cmdbuf) {
 		struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 
-		cmdbuf = devm_kzalloc(&device->pdev->dev, HFI_MAX_MSG_SIZE,
-				GFP_KERNEL);
-		if (!cmdbuf)
+		hwsched->submit_cmdbuf = devm_kzalloc(&device->pdev->dev,
+				HFI_MAX_MSG_SIZE, GFP_KERNEL);
+		if (!hwsched->submit_cmdbuf)
 			return -ENOMEM;
 	}
+
+	cmdbuf = hwsched->submit_cmdbuf;
 
 	ret = hfi_context_register(adreno_dev, drawobj->context);
 	if (ret)

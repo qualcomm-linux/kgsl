@@ -149,6 +149,8 @@ struct adreno_hwsched {
 	const struct adreno_hwsched_ops *hwsched_ops;
 	/** @ctxt_bad: Container for the context bad hfi packet */
 	void *ctxt_bad;
+	/** @submit_cmdbuf: Buffer to build the HFI submit command in */
+	void *submit_cmdbuf;
 	/** @idle_gate: Gate to wait on for hwscheduler to idle */
 	struct completion idle_gate;
 	/** @big_cmdobj = Points to the big IB that is inflight */
