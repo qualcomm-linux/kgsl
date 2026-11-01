@@ -1562,7 +1562,6 @@ int a6xx_hwsched_send_recurring_cmdobj(struct adreno_device *adreno_dev,
 	struct kgsl_memobj_node *ib;
 	u32 cmd_sizebytes;
 	int ret;
-	static bool active;
 
 	if (adreno_gpu_halt(adreno_dev) || adreno_gpu_fault(adreno_dev))
 		return -EBUSY;
@@ -1591,13 +1590,13 @@ int a6xx_hwsched_send_recurring_cmdobj(struct adreno_device *adreno_dev,
 		return -ENOMEM;
 
 	if (test_bit(CMDOBJ_RECURRING_START, &cmdobj->priv)) {
-		if (!active) {
+		if (!hwsched->recurring_active) {
 			ret = adreno_active_count_get(adreno_dev);
 			if (ret) {
 				kfree(cmd);
 				return ret;
 			}
-			active = true;
+			hwsched->recurring_active = true;
 		}
 		cmd->flags |= CMDBATCH_RECURRING_START;
 		populate_ibs(adreno_dev, cmd, cmdobj);
@@ -1609,7 +1608,7 @@ int a6xx_hwsched_send_recurring_cmdobj(struct adreno_device *adreno_dev,
 	ret = hfi_context_register(adreno_dev, drawobj->context);
 	if (ret) {
 		adreno_active_count_put(adreno_dev);
-		active = false;
+		hwsched->recurring_active = false;
 		kfree(cmd);
 		return ret;
 	}
@@ -1622,7 +1621,7 @@ int a6xx_hwsched_send_recurring_cmdobj(struct adreno_device *adreno_dev,
 
 	if (ret) {
 		adreno_active_count_put(adreno_dev);
-		active = false;
+		hwsched->recurring_active = false;
 		return ret;
 	}
 
@@ -1630,9 +1629,9 @@ int a6xx_hwsched_send_recurring_cmdobj(struct adreno_device *adreno_dev,
 		adreno_hwsched_retire_cmdobj(hwsched, hwsched->recurring_cmdobj);
 		hwsched->recurring_cmdobj = NULL;
 		kgsl_delete_timer_sync(&hwsched->lsr_timer);
-		if (active)
+		if (hwsched->recurring_active)
 			adreno_active_count_put(adreno_dev);
-		active = false;
+		hwsched->recurring_active = false;
 		return ret;
 	}
 

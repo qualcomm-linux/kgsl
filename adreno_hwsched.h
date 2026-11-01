@@ -157,6 +157,8 @@ struct adreno_hwsched {
 	struct kgsl_drawobj_cmd *big_cmdobj;
 	/** @recurring_cmdobj: Recurring commmand object sent to GMU */
 	struct kgsl_drawobj_cmd *recurring_cmdobj;
+	/** @recurring_active: The recurring command object holds an active count */
+	bool recurring_active;
 	/** @lsr_timer: Timer struct to schedule lsr work */
 	struct timer_list lsr_timer;
 	/** @lsr_check_ws: Lsr work to update power stats */
