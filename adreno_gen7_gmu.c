@@ -25,7 +25,7 @@
 #include "kgsl_trace.h"
 #include "kgsl_util.h"
 
-static struct gmu_vma_entry gen7_gmu_vma[] = {
+static const struct gmu_vma_entry gen7_gmu_vma[] = {
 	[GMU_ITCM] = {
 			.start = 0x00000000,
 			.size = SZ_16K,
@@ -2116,11 +2116,17 @@ int gen7_gmu_probe(struct kgsl_device *device,
 	if (ret)
 		goto error;
 
-	device->gmu_core.vma = gen7_gmu_vma;
+	/* Allocate a per-device copy of the GMU VMA layout */
+	device->gmu_core.vma = devm_kmemdup(&pdev->dev, gen7_gmu_vma,
+			sizeof(gen7_gmu_vma), GFP_KERNEL);
+	if (!device->gmu_core.vma) {
+		ret = -ENOMEM;
+		goto error;
+	}
 	device->gmu_core.num_vmas = ARRAY_SIZE(gen7_gmu_vma);
 
 	for (i = 0; i < device->gmu_core.num_vmas; i++) {
-		struct gmu_vma_entry *vma = &gen7_gmu_vma[i];
+		struct gmu_vma_entry *vma = &device->gmu_core.vma[i];
 
 		vma->vma_root = RB_ROOT;
 		spin_lock_init(&vma->lock);

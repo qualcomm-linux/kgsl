@@ -34,7 +34,7 @@
 #define ARC_VOTE_SET(pri, sec, vlvl) \
 	((((vlvl) & 0xFFFF) << 16) | (((sec) & 0xFF) << 8) | ((pri) & 0xFF))
 
-static struct gmu_vma_entry a6xx_gmu_vma_legacy[] = {
+static const struct gmu_vma_entry a6xx_gmu_vma_legacy[] = {
 	[GMU_ITCM] = {
 			.start = 0x00000,
 			.size = SZ_16K
@@ -60,7 +60,7 @@ static struct gmu_vma_entry a6xx_gmu_vma_legacy[] = {
 		},
 };
 
-static struct gmu_vma_entry a6xx_gmu_vma[] = {
+static const struct gmu_vma_entry a6xx_gmu_vma[] = {
 	[GMU_ITCM] = {
 			.start = 0x00000000,
 			.size = SZ_16K
@@ -2688,7 +2688,8 @@ int a6xx_gmu_probe(struct kgsl_device *device,
 	u64 freq = a6xx_core->gmu_hub_clk_freq;
 	struct device *dev = &pdev->dev;
 	struct resource *res;
-	int ret;
+	const struct gmu_vma_entry *vma_template;
+	int ret, num_vmas;
 
 	adreno_dev->gmu_hub_clk_freq = freq ? freq : 150000000;
 
@@ -2739,12 +2740,21 @@ int a6xx_gmu_probe(struct kgsl_device *device,
 		goto error;
 
 	if (adreno_is_a650_family(adreno_dev)) {
-		device->gmu_core.vma = a6xx_gmu_vma;
-		device->gmu_core.num_vmas = ARRAY_SIZE(a6xx_gmu_vma);
+		vma_template = a6xx_gmu_vma;
+		num_vmas = ARRAY_SIZE(a6xx_gmu_vma);
 	} else {
-		device->gmu_core.vma = a6xx_gmu_vma_legacy;
-		device->gmu_core.num_vmas = ARRAY_SIZE(a6xx_gmu_vma_legacy);
+		vma_template = a6xx_gmu_vma_legacy;
+		num_vmas = ARRAY_SIZE(a6xx_gmu_vma_legacy);
 	}
+
+	/* Allocate a per-device copy of the GMU VMA layout */
+	device->gmu_core.vma = devm_kmemdup(&pdev->dev, vma_template,
+			num_vmas * sizeof(*vma_template), GFP_KERNEL);
+	if (!device->gmu_core.vma) {
+		ret = -ENOMEM;
+		goto error;
+	}
+	device->gmu_core.num_vmas = num_vmas;
 
 	/* Map and reserve GMU CSRs registers */
 	ret = a6xx_gmu_reg_probe(adreno_dev);
