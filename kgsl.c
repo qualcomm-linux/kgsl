@@ -5313,6 +5313,7 @@ int kgsl_iommu_probe_standard(struct kgsl_device *device, struct platform_device
 int kgsl_device_platform_probe(struct kgsl_device *device)
 {
 	struct platform_device *pdev = device->pdev;
+	char name[TASK_COMM_LEN];
 	int status = -EINVAL;
 
 	status = _register_device(device);
@@ -5328,7 +5329,8 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
 	if (status)
 		goto error;
 
-	device->events_worker = kgsl_kthread_run_worker(0, "kgsl-events");
+	device->events_worker = kgsl_kthread_run_worker(0, "%s",
+		kgsl_per_device_name(name, TASK_COMM_LEN, "kgsl-events", device->id));
 
 	if (IS_ERR(device->events_worker)) {
 		status = PTR_ERR(device->events_worker);

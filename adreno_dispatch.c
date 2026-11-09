@@ -2713,7 +2713,8 @@ int adreno_dispatcher_init(struct adreno_device *adreno_dev)
 	if (ret)
 		return ret;
 
-	adreno_dev->scheduler_worker = kgsl_kthread_run_worker(0, "kgsl_dispatcher");
+	adreno_dev->scheduler_worker = kgsl_kthread_run_worker(0, "%s",
+		kgsl_per_device_name(name, TASK_COMM_LEN, "kgsl_dispatcher", device->id));
 	if (IS_ERR(adreno_dev->scheduler_worker)) {
 		kobject_put(&dispatcher->kobj);
 		return PTR_ERR(adreno_dev->scheduler_worker);

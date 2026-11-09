@@ -388,4 +388,28 @@ int cmp_u32(const void *first, const void *second);
 #define kgsl_kthread_run_worker kthread_create_worker
 #endif
 
+/**
+ * kgsl_per_device_name() - Get a name that keeps @base for the first device
+ * @buf: Buffer for the name of the other devices
+ * @size: Maximum size of the name in bytes, including the trailing '\0'
+ * @base: Name of the first device
+ * @id: Device id
+ *
+ * Other devices get their id appended, with @base shortened as needed so that
+ * the name fits in @size bytes.
+ *
+ * Return: @base for the first device, @buf for the others
+ */
+static inline const char *kgsl_per_device_name(char *buf, size_t size, const char *base, u32 id)
+{
+	int len;
+
+	if (!id)
+		return base;
+
+	len = snprintf(NULL, 0, "%u", id);
+	scnprintf(buf, size, "%.*s%u", (int)size - 1 - len, base, id);
+	return buf;
+}
+
 #endif

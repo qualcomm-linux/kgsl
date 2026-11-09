@@ -807,6 +807,8 @@ static int kgsl_pwrscale_governor_init(struct kgsl_device *device, struct platfo
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
 	struct devfreq *devfreq = NULL;
 	struct msm_adreno_extended_profile *gpu_profile;
+	/* Workqueue names are limited to 24 bytes before v6.9 */
+	char name[24];
 	int i, ret;
 	void *data = NULL;
 
@@ -836,7 +838,8 @@ static int kgsl_pwrscale_governor_init(struct kgsl_device *device, struct platfo
 		return -EINVAL;
 	}
 
-	pwrscale->devfreq_wq = create_freezable_workqueue("kgsl_devfreq_wq");
+	pwrscale->devfreq_wq = create_freezable_workqueue(kgsl_per_device_name(name,
+		sizeof(name), "kgsl_devfreq_wq", device->id));
 	if (!pwrscale->devfreq_wq) {
 		kgsl_gpu_governor_cleanup();
 		device->pwrscale.enabled = false;
@@ -844,7 +847,8 @@ static int kgsl_pwrscale_governor_init(struct kgsl_device *device, struct platfo
 		return -ENOMEM;
 	}
 
-	pwrscale->devfreq_notify_worker = kgsl_kthread_run_worker(0, "kgsl_devfreq_notifier");
+	pwrscale->devfreq_notify_worker = kgsl_kthread_run_worker(0, "%s",
+		kgsl_per_device_name(name, TASK_COMM_LEN, "kgsl_devfreq_notifier", device->id));
 	if (IS_ERR(pwrscale->devfreq_notify_worker)) {
 		ret = PTR_ERR(pwrscale->devfreq_notify_worker);
 		destroy_workqueue(pwrscale->devfreq_wq);

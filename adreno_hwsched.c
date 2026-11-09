@@ -2520,7 +2520,8 @@ int adreno_hwsched_init(struct adreno_device *adreno_dev,
 	if (!hwsched->ctxt_bad)
 		return -ENOMEM;
 
-	adreno_dev->scheduler_worker = kgsl_kthread_run_worker(0, "kgsl_hwsched");
+	adreno_dev->scheduler_worker = kgsl_kthread_run_worker(0, "%s",
+		kgsl_per_device_name(name, TASK_COMM_LEN, "kgsl_hwsched", device->id));
 	if (IS_ERR(adreno_dev->scheduler_worker)) {
 		kfree(hwsched->ctxt_bad);
 		return PTR_ERR(adreno_dev->scheduler_worker);

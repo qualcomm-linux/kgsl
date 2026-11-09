@@ -1351,7 +1351,10 @@ int gen8_hwsched_hfi_init(struct adreno_device *adreno_dev)
 	}
 
 	if (IS_ERR_OR_NULL(hw_hfi->f2h_task)) {
-		hw_hfi->f2h_task = kthread_run(hfi_f2h_main, adreno_dev, "gmu_f2h");
+		char name[TASK_COMM_LEN];
+
+		hw_hfi->f2h_task = kthread_run(hfi_f2h_main, adreno_dev, "%s",
+			kgsl_per_device_name(name, TASK_COMM_LEN, "gmu_f2h", device->id));
 		if (!IS_ERR(hw_hfi->f2h_task))
 			sched_set_fifo(hw_hfi->f2h_task);
 	}

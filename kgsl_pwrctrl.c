@@ -2111,6 +2111,7 @@ err:
 
 int kgsl_pwrctrl_init(struct kgsl_device *device)
 {
+	char name[TASK_COMM_LEN];
 	int i, result, freq;
 	struct platform_device *pdev = device->pdev;
 	struct platform_device *gmu_wrapper_pdev = get_gmu_wrapper_pdev(pdev->dev.of_node);
@@ -2231,7 +2232,8 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 		dev_err(device->dev, "Unable to register notifier call for PMQOS updates: %d\n",
 				result);
 
-	pwr->cooling_worker = kgsl_kthread_run_worker(0, "kgsl_cooling_worker");
+	pwr->cooling_worker = kgsl_kthread_run_worker(0, "%s",
+		kgsl_per_device_name(name, TASK_COMM_LEN, "kgsl_cooling_worker", device->id));
 	if (IS_ERR(pwr->cooling_worker)) {
 		result = PTR_ERR(pwr->cooling_worker);
 		dev_err(device->dev, "Failed to create cooling worker: %d\n", result);
