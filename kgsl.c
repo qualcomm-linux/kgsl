@@ -1037,6 +1037,29 @@ kgsl_process_private_put(struct kgsl_process_private *private)
 		kref_put(&private->refcount, kgsl_destroy_process_private);
 }
 
+static void _deferred_process_destroy(struct work_struct *work)
+{
+	struct kgsl_process_private *private =
+		container_of(work, struct kgsl_process_private, deferred_destroy_ws);
+
+	kgsl_destroy_process_private(&private->refcount);
+}
+
+static void kgsl_destroy_process_private_deferred(struct kref *kref)
+{
+	struct kgsl_process_private *private =
+		container_of(kref, struct kgsl_process_private, refcount);
+
+	INIT_WORK(&private->deferred_destroy_ws, _deferred_process_destroy);
+	kgsl_schedule_work(&private->deferred_destroy_ws);
+}
+
+void kgsl_process_private_put_deferred(struct kgsl_process_private *private)
+{
+	if (private)
+		kref_put(&private->refcount, kgsl_destroy_process_private_deferred);
+}
+
 /**
  * kgsl_process_private_find() - Find the process associated with the specified
  * name

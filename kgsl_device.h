@@ -654,6 +654,8 @@ struct kgsl_process_private {
 	u32 pf_type_counts[KGSL_IOMMU_PAGEFAULT_TYPES];
 	/** @profile: Container for the DCVS profile */
 	struct kgsl_dcvs_profile_private profile;
+	/** @deferred_destroy_ws: Work struct used to destroy process in a deferred manner */
+	struct work_struct deferred_destroy_ws;
 };
 
 struct kgsl_device_private {
@@ -1090,6 +1092,7 @@ static inline int kgsl_process_private_get(struct kgsl_process_private *process)
 
 void kgsl_process_private_put(struct kgsl_process_private *private);
 
+void kgsl_process_private_put_deferred(struct kgsl_process_private *private);
 
 struct kgsl_process_private *kgsl_process_private_find(pid_t pid);
 

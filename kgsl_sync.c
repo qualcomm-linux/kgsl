@@ -1079,7 +1079,7 @@ static void kgsl_syncsource_destroy(struct kref *kref)
 	struct kgsl_process_private *private = syncsource->private;
 
 	/* Done with process private. Release the refcount */
-	kgsl_process_private_put(private);
+	kgsl_process_private_put_deferred(private);
 
 	kfree(syncsource);
 }
