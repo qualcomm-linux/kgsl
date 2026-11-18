@@ -47,6 +47,7 @@ enum {
 #define KGSL_FT_PAGEFAULT_DEFAULT_POLICY 0
 
 struct kgsl_device;
+struct kgsl_pt_sysfs;
 
 enum kgsl_mmutype {
 	KGSL_MMU_TYPE_IOMMU = 0,
@@ -60,7 +61,8 @@ struct kgsl_pagetable {
 	struct kref refcount;
 	struct list_head list;
 	unsigned int name;
-	struct kobject *kobj;
+	/** @sysfs: The pagetables/<name> sysfs directory of the pagetable */
+	struct kgsl_pt_sysfs *sysfs;
 	struct work_struct destroy_ws;
 
 	struct {
