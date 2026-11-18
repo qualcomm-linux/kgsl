@@ -2460,8 +2460,11 @@ static void gen7_hwsched_hw_fence_timeout(struct work_struct *work)
 static void gen7_hwsched_hw_fence_timer(struct timer_list *t)
 {
 	struct gen7_hwsched_hfi *hfi = kgsl_timer_container_of(hfi, t, hw_fence_timer);
+	struct gen7_hwsched_device *gen7_hw_dev = container_of(hfi, struct gen7_hwsched_device,
+						hwsched_hfi);
+	struct adreno_device *adreno_dev = &gen7_hw_dev->gen7_dev.adreno_dev;
 
-	kgsl_schedule_work(&hfi->hw_fence_ws);
+	kgsl_device_schedule_work(KGSL_DEVICE(adreno_dev), &hfi->hw_fence_ws);
 }
 
 int gen7_hwsched_hfi_probe(struct adreno_device *adreno_dev)

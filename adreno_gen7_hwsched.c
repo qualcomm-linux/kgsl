@@ -545,7 +545,7 @@ static void hwsched_idle_timer(struct timer_list *t)
 	struct kgsl_device *device = container_of(t, struct kgsl_device,
 					idle_timer);
 
-	kgsl_schedule_work(&device->idle_check_ws);
+	kgsl_device_schedule_work(device, &device->idle_check_ws);
 }
 
 static int gen7_gmu_warmboot_init(struct adreno_device *adreno_dev)

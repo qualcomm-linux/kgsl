@@ -2552,9 +2552,9 @@ static int kgsl_iommu_get_gpuaddr(struct kgsl_pagetable *pagetable,
 	}
 
 	ret = get_gpuaddr(pagetable, memdesc, start, end, size, align);
-	/* if OOM, retry once after flushing lockless_workqueue */
+	/* if OOM, retry once after flushing the lockless workqueue */
 	if (ret == -ENOMEM) {
-		flush_workqueue(kgsl_driver.lockless_workqueue);
+		flush_workqueue(KGSL_MMU_DEVICE(pagetable->mmu)->lockless_wq);
 		ret = get_gpuaddr(pagetable, memdesc, start, end, size, align);
 	}
 

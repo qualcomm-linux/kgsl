@@ -735,7 +735,7 @@ void kgsl_device_snapshot(struct kgsl_device *device,
 	if (device->force_panic)
 		kgsl_snapshot_save_frozen_objs(&snapshot->work);
 	else
-		kgsl_schedule_work(&snapshot->work);
+		kgsl_device_schedule_work(device, &snapshot->work);
 }
 
 /* An attribute for showing snapshot details */

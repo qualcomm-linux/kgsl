@@ -185,6 +185,7 @@ int adreno_populate_ctxt_record_size(struct adreno_device *adreno_dev)
 
 struct adreno_fw_work {
 	struct work_struct work;
+	struct workqueue_struct *wq;
 	const struct firmware **fw;
 	const char *name;
 	struct device *device;
@@ -201,7 +202,7 @@ static void adreno_fw_load_worker(struct work_struct *work)
 
 static int adreno_fw_dispatch(struct adreno_fw_work *work)
 {
-	queue_work(kgsl_driver.lockless_workqueue, &work->work);
+	queue_work(work->wq, &work->work);
 	flush_work(&work->work);
 	return work->ret;
 }
@@ -218,10 +219,11 @@ static int adreno_fw_dispatch(struct adreno_fw_work *work)
  * request_firmware() to fail with -ELOOP. A workqueue thread has
  * current->nameidata == NULL, so total_link_count is reset for every lookup.
  */
-int adreno_request_firmware(const struct firmware **fw, const char *name,
-		struct device *device, bool log_error)
+int adreno_request_firmware(struct adreno_device *adreno_dev, const struct firmware **fw,
+		const char *name, struct device *device, bool log_error)
 {
 	struct adreno_fw_work work = {
+		.wq = KGSL_DEVICE(adreno_dev)->lockless_wq,
 		.fw = fw, .name = name, .device = device,
 	};
 	int ret;
@@ -259,7 +261,7 @@ int adreno_get_firmware(struct adreno_device *adreno_dev,
 	if (!IS_ERR_OR_NULL(firmware->memdesc))
 		return 0;
 
-	ret = adreno_request_firmware(&fw, fwfile, &device->pdev->dev, log_error);
+	ret = adreno_request_firmware(adreno_dev, &fw, fwfile, &device->pdev->dev, log_error);
 
 	if (ret)
 		return ret;
@@ -353,7 +355,7 @@ int adreno_zap_shader_load(struct adreno_device *adreno_dev,
 	if (ret)
 		return ret;
 
-	ret = adreno_request_firmware(&fw, firmware_name, dev, true);
+	ret = adreno_request_firmware(adreno_dev, &fw, firmware_name, dev, true);
 	if (ret)
 		return ret;
 
@@ -2390,6 +2392,7 @@ int adreno_device_probe(struct platform_device *pdev,
 
 err_unbind:
 	component_unbind_all(dev, NULL);
+	kgsl_device_destroy_workqueues(device);
 
 err_remove_llcc:
 	if (!IS_ERR_OR_NULL(adreno_dev->gpu_llc_slice))
@@ -2490,6 +2493,7 @@ static void adreno_unbind(struct device *dev)
 	kgsl_device_platform_remove(device);
 
 	component_unbind_all(dev, NULL);
+	kgsl_device_destroy_workqueues(device);
 
 	kgsl_bus_close(device);
 	device->pdev = NULL;
@@ -2596,7 +2600,7 @@ static int adreno_pm_suspend(struct device *dev)
 	clear_bit(ADRENO_DEVICE_CX_TIMER_INITIALIZED, &adreno_dev->priv);
 	kgsl_reclaim_close();
 	kthread_flush_worker(device->events_worker);
-	flush_workqueue(kgsl_driver.lockless_workqueue);
+	flush_workqueue(device->lockless_wq);
 
 	return status;
 }

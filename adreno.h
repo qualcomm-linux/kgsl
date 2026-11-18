@@ -2088,6 +2088,7 @@ static inline u32 adreno_get_level(struct kgsl_context *context)
 
 /**
  * adreno_request_firmware - Helper function for requesting firmware
+ * @adreno_dev: Adreno device whose lockless workqueue runs the request
  * @fw: Pointer to firmware image
  * @name: Name of firmware file
  * @device: Device for which firmware is being loaded
@@ -2099,7 +2100,7 @@ static inline u32 adreno_get_level(struct kgsl_context *context)
  *
  * Return: 0 on success or negative on failure
  */
-int adreno_request_firmware(const struct firmware **fw,
+int adreno_request_firmware(struct adreno_device *adreno_dev, const struct firmware **fw,
 		const char *name, struct device *device, bool log_error);
 
 /**

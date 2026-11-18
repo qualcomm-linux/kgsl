@@ -2359,7 +2359,7 @@ void kgsl_idle_check(struct work_struct *work)
 				 */
 				kgsl_pwrctrl_request_state(device,
 					requested_state);
-				kgsl_schedule_work(&device->idle_check_ws);
+				kgsl_device_schedule_work(device, &device->idle_check_ws);
 			}
 		}
 done:
@@ -2381,7 +2381,7 @@ void kgsl_timer(struct timer_list *t)
 	if (device->requested_state != KGSL_STATE_SUSPEND) {
 		kgsl_pwrctrl_request_state(device, KGSL_STATE_SLUMBER);
 		/* Have work run in a non-interrupt context. */
-		kgsl_schedule_work(&device->idle_check_ws);
+		kgsl_device_schedule_work(device, &device->idle_check_ws);
 	}
 }
 

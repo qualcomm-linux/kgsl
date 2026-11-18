@@ -359,6 +359,13 @@ struct kgsl_device {
 
 	int reset_counter; /* Track how many GPU core resets have occurred */
 	struct kthread_worker *events_worker;
+	/** @wq: Workqueue for work items owned by this device */
+	struct workqueue_struct *wq;
+	/**
+	 * @lockless_wq: Workqueue for work items owned by this device that do
+	 * not take the device mutex
+	 */
+	struct workqueue_struct *lockless_wq;
 
 	/* Number of active contexts seen globally for this device */
 	int active_context_count;
@@ -817,6 +824,16 @@ static inline void kgsl_start_idle_timer(struct kgsl_device *device)
 	mod_timer(&device->idle_timer, device->idle_jiffies);
 }
 
+/**
+ * kgsl_device_schedule_work() - Schedule a work item on the device workqueue
+ * @device: KGSL device that owns the work item
+ * @work: work item to schedule
+ */
+static inline void kgsl_device_schedule_work(struct kgsl_device *device, struct work_struct *work)
+{
+	queue_work(device->wq, work);
+}
+
 int kgsl_readtimestamp(struct kgsl_device *device, void *priv,
 		enum kgsl_timestamp_type type, unsigned int *timestamp);
 
@@ -824,6 +841,19 @@ bool kgsl_check_timestamp(struct kgsl_device *device,
 		struct kgsl_context *context, unsigned int timestamp);
 
 int kgsl_device_platform_probe(struct kgsl_device *device);
+
+/**
+ * kgsl_flush_lockless_workqueues() - Flush the lockless workqueue of every device
+ */
+void kgsl_flush_lockless_workqueues(void);
+
+/**
+ * kgsl_device_destroy_workqueues() - Destroy the workqueues of a device
+ * @device: KGSL device
+ *
+ * Called last, after the components are unbound.
+ */
+void kgsl_device_destroy_workqueues(struct kgsl_device *device);
 
 void kgsl_device_platform_remove(struct kgsl_device *device);
 

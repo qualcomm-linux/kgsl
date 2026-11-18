@@ -465,7 +465,7 @@ void kgsl_mem_entry_destroy_deferred(struct kref *kref)
 		container_of(kref, struct kgsl_mem_entry, refcount);
 
 	INIT_WORK(&entry->work, _deferred_destroy);
-	queue_work(kgsl_driver.lockless_workqueue, &entry->work);
+	queue_work(entry->priv->device->lockless_wq, &entry->work);
 }
 
 /* Scheduled by kgsl_context_destroy_deferred() */
@@ -483,7 +483,7 @@ void kgsl_context_destroy_deferred(struct kref *kref)
 		container_of(kref, struct kgsl_context, refcount);
 
 	INIT_WORK(&context->deferred_destroy_ws, _deferred_context_destroy);
-	queue_work(kgsl_driver.lockless_workqueue, &context->deferred_destroy_ws);
+	queue_work(context->device->lockless_wq, &context->deferred_destroy_ws);
 }
 
 /* Commit the entry to the process so it can be accessed by other operations */
@@ -1238,7 +1238,7 @@ static void _log_gpu_work_events(struct work_struct *work)
 
 		if (!atomic_read(&wp->active_cmds)) {
 			__clear_bit(KGSL_WORK_PERIOD, &wp->flags);
-			queue_work(kgsl_driver.lockless_workqueue, &wp->defer_ws);
+			queue_work(device->lockless_wq, &wp->defer_ws);
 		} else {
 			restart = true;
 		}
@@ -1267,7 +1267,7 @@ static void kgsl_work_period_timer(struct timer_list *t)
 {
 	struct kgsl_device *device = kgsl_timer_container_of(device, t, work_period_timer);
 
-	queue_work(kgsl_driver.lockless_workqueue, &device->work_period_ws);
+	queue_work(device->lockless_wq, &device->work_period_ws);
 }
 
 static struct gpu_work_period *kgsl_get_work_period(uid_t uid)
@@ -3211,9 +3211,9 @@ static int kgsl_setup_anon_useraddr(struct kgsl_device *device, struct kgsl_page
 		ret = kgsl_mmu_set_svm_region(pagetable,
 			(uint64_t) hostptr, (uint64_t) size);
 
-		/* if OOM, retry once after flushing lockless_workqueue */
+		/* if OOM, retry once after flushing the lockless workqueue */
 		if (ret == -ENOMEM) {
-			flush_workqueue(kgsl_driver.lockless_workqueue);
+			flush_workqueue(device->lockless_wq);
 			ret = kgsl_mmu_set_svm_region(pagetable,
 				(uint64_t) hostptr, (uint64_t) size);
 		}
@@ -5066,9 +5066,9 @@ kgsl_get_unmapped_area(struct file *file, unsigned long addr,
 					       (int) val);
 	} else {
 		val = get_svm_unmapped_area(file, entry, addr, len, flags);
-		/* if OOM, retry once after flushing lockless_workqueue */
+		/* if OOM, retry once after flushing the lockless workqueue */
 		if (val == -ENOMEM) {
-			flush_workqueue(kgsl_driver.lockless_workqueue);
+			flush_workqueue(device->lockless_wq);
 			val = get_svm_unmapped_area(file, entry, addr, len, flags);
 		}
 		if (IS_ERR_VALUE(val))
@@ -5449,6 +5449,18 @@ int kgsl_of_property_read_ddrtype(struct device_node *node, const char *base,
 
 int kgsl_iommu_probe_standard(struct kgsl_device *device, struct platform_device *pdev);
 
+void kgsl_flush_lockless_workqueues(void)
+{
+	int i;
+
+	mutex_lock(&kgsl_driver.devlock);
+	for (i = 0; i < ARRAY_SIZE(kgsl_driver.devp); i++) {
+		if (kgsl_driver.devp[i] && kgsl_driver.devp[i]->lockless_wq)
+			flush_workqueue(kgsl_driver.devp[i]->lockless_wq);
+	}
+	mutex_unlock(&kgsl_driver.devlock);
+}
+
 int kgsl_device_platform_probe(struct kgsl_device *device)
 {
 	struct platform_device *pdev = device->pdev;
@@ -5483,6 +5495,22 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
 	if (status)
 		goto error_pwrctrl_close;
 
+	device->wq = alloc_workqueue("kgsl-workqueue%u",
+		WQ_UNBOUND | WQ_MEM_RECLAIM | WQ_SYSFS, 0, device->id);
+	if (!device->wq) {
+		status = -ENOMEM;
+		dev_err(device->dev, "Failed to create device workqueue\n");
+		goto error_pwrctrl_close;
+	}
+
+	device->lockless_wq = alloc_workqueue("kgsl-lockless-work%u",
+		WQ_UNBOUND | WQ_MEM_RECLAIM, 0, device->id);
+	if (!device->lockless_wq) {
+		status = -ENOMEM;
+		dev_err(device->dev, "Failed to create device lockless workqueue\n");
+		goto error_wq;
+	}
+
 	rwlock_init(&device->context_lock);
 	spin_lock_init(&device->submit_lock);
 
@@ -5506,6 +5534,9 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
 
 	return 0;
 
+error_wq:
+	destroy_workqueue(device->wq);
+	device->wq = NULL;
 error_pwrctrl_close:
 	if (!IS_ERR(device->events_worker))
 		kthread_destroy_worker(device->events_worker);
@@ -5514,6 +5545,19 @@ error_pwrctrl_close:
 error:
 	_unregister_device(device);
 	return status;
+}
+
+void kgsl_device_destroy_workqueues(struct kgsl_device *device)
+{
+	if (device->wq) {
+		destroy_workqueue(device->wq);
+		device->wq = NULL;
+	}
+
+	if (device->lockless_wq) {
+		destroy_workqueue(device->lockless_wq);
+		device->lockless_wq = NULL;
+	}
 }
 
 void kgsl_device_platform_remove(struct kgsl_device *device)
@@ -5545,11 +5589,6 @@ void kgsl_core_exit(void)
 	if (kgsl_driver.workqueue) {
 		destroy_workqueue(kgsl_driver.workqueue);
 		kgsl_driver.workqueue = NULL;
-	}
-
-	if (kgsl_driver.lockless_workqueue) {
-		destroy_workqueue(kgsl_driver.lockless_workqueue);
-		kgsl_driver.lockless_workqueue = NULL;
 	}
 
 	kgsl_events_exit();
@@ -5673,19 +5712,6 @@ int __init kgsl_core_init(void)
 
 	if (!kgsl_driver.workqueue) {
 		pr_err("kgsl: Failed to allocate kgsl workqueue\n");
-		result = -ENOMEM;
-		goto err;
-	}
-
-	/*
-	 * The lockless workqueue is used to perform work which doesn't need to
-	 * take the device mutex
-	 */
-	kgsl_driver.lockless_workqueue = alloc_workqueue("kgsl-lockless-work",
-		WQ_UNBOUND | WQ_MEM_RECLAIM, 0);
-
-	if (!kgsl_driver.lockless_workqueue) {
-		pr_err("kgsl: Failed to allocate lockless workqueue\n");
 		result = -ENOMEM;
 		goto err;
 	}

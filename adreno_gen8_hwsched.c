@@ -510,10 +510,10 @@ static void gen8_scm_gpu_tsense_suspend(struct adreno_device *adreno_dev)
 		return;
 
 	/*
-	 * Schedule on the lockless workqueue instead of the kgsl workqueue
-	 * to avoid deadlocks with the device mutex
+	 * Schedule on the device lockless workqueue instead of the device
+	 * workqueue to avoid deadlocks with the device mutex
 	 */
-	queue_work(kgsl_driver.lockless_workqueue, &gen8_dev->tsense_work);
+	queue_work(KGSL_DEVICE(adreno_dev)->lockless_wq, &gen8_dev->tsense_work);
 }
 
 static int gen8_hwsched_notify_slumber(struct adreno_device *adreno_dev)
@@ -700,7 +700,7 @@ static void hwsched_idle_timer(struct timer_list *t)
 	struct kgsl_device *device = container_of(t, struct kgsl_device,
 					idle_timer);
 
-	kgsl_schedule_work(&device->idle_check_ws);
+	kgsl_device_schedule_work(device, &device->idle_check_ws);
 }
 
 static int gen8_gmu_warmboot_init(struct adreno_device *adreno_dev)

@@ -1412,9 +1412,9 @@ static int _kgsl_alloc_pages(struct kgsl_memdesc *memdesc,
 		else if (ret <= 0) {
 			int i;
 
-			/* if OOM, retry once after flushing lockless_workqueue */
+			/* if OOM, retry once after flushing the lockless workqueue */
 			if (ret == -ENOMEM && !memwq_flush_done) {
-				flush_workqueue(kgsl_driver.lockless_workqueue);
+				kgsl_flush_lockless_workqueues();
 				memwq_flush_done = true;
 				continue;
 			}

@@ -575,7 +575,7 @@ static int a6xx_rgmu_load_firmware(struct adreno_device *adreno_dev)
 	if (rgmu->fw_hostptr)
 		return 0;
 
-	ret = adreno_request_firmware(&fw, a6xx_core->gmufw_name,
+	ret = adreno_request_firmware(adreno_dev, &fw, a6xx_core->gmufw_name,
 			&rgmu->pdev->dev, true);
 	if (ret)
 		return ret;
@@ -892,7 +892,7 @@ static void rgmu_idle_timer(struct timer_list *t)
 	struct kgsl_device *device = container_of(t, struct kgsl_device,
 					idle_timer);
 
-	kgsl_schedule_work(&device->idle_check_ws);
+	kgsl_device_schedule_work(device, &device->idle_check_ws);
 }
 
 static int a6xx_boot(struct adreno_device *adreno_dev)

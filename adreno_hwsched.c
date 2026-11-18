@@ -2501,8 +2501,9 @@ static void hwsched_lsr_timer(struct timer_list *t)
 {
 	struct adreno_hwsched *hwsched = container_of(t, struct adreno_hwsched,
 					lsr_timer);
+	struct adreno_device *adreno_dev = container_of(hwsched, struct adreno_device, hwsched);
 
-	kgsl_schedule_work(&hwsched->lsr_check_ws);
+	kgsl_device_schedule_work(KGSL_DEVICE(adreno_dev), &hwsched->lsr_check_ws);
 }
 
 int adreno_hwsched_init(struct adreno_device *adreno_dev,

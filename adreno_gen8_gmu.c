@@ -1025,7 +1025,7 @@ int gen8_gmu_parse_fw(struct adreno_device *adreno_dev)
 		if (gen8_core->gmufw_name == NULL)
 			return -EINVAL;
 
-		ret = adreno_request_firmware(&gmu->fw_image, gmufw_name,
+		ret = adreno_request_firmware(adreno_dev, &gmu->fw_image, gmufw_name,
 				gmu_pdev_dev, true);
 		if (ret)
 			return ret;
@@ -2400,7 +2400,7 @@ static void gmu_idle_timer(struct timer_list *t)
 	struct kgsl_device *device = container_of(t, struct kgsl_device,
 					idle_timer);
 
-	kgsl_schedule_work(&device->idle_check_ws);
+	kgsl_device_schedule_work(device, &device->idle_check_ws);
 }
 
 static int gen8_boot(struct adreno_device *adreno_dev)
