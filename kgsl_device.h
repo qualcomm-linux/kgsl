@@ -593,10 +593,11 @@ struct kgsl_process_shared {
 };
 
 /**
- * struct kgsl_process_private -  Private structure for a KGSL process (across
- * all devices)
+ * struct kgsl_process_private -  Private structure for a KGSL process (per
+ * device)
  * @priv: Internal flags, use KGSL_PROCESS_* values
  * @pid: Identification structure for the task owner of the process
+ * @device: Pointer to the kgsl_device this process_private belongs to
  * @comm: task name of the process
  * @mm: mm_struct of the opening process, used to prevent other mm mmap
  * @mem_lock: Spinlock to protect the process memory lists
@@ -614,6 +615,7 @@ struct kgsl_process_shared {
 struct kgsl_process_private {
 	unsigned long priv;
 	struct pid *pid;
+	struct kgsl_device *device;
 	char comm[TASK_COMM_LEN];
 	struct mm_struct *mm;
 	spinlock_t mem_lock;

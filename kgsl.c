@@ -630,6 +630,9 @@ static void kgsl_context_debug_info(struct kgsl_device *device)
 	list_for_each_entry(p, &kgsl_driver.process_list, list) {
 		int total_contexts = 0, num_detached = 0;
 
+		if (p->device != device)
+			continue;
+
 		idr_for_each_entry(&device->context_idr, context, next) {
 			if (context->proc_priv == p) {
 				total_contexts++;
@@ -1031,7 +1034,7 @@ static void kgsl_destroy_process_private(struct kref *kref)
 {
 	struct kgsl_process_private *private = container_of(kref,
 			struct kgsl_process_private, refcount);
-	struct kgsl_device *device = KGSL_MMU_DEVICE(private->pagetable->mmu);
+	struct kgsl_device *device = private->device;
 
 	kgsl_put_work_period(private->period);
 	/*
@@ -1302,7 +1305,7 @@ static struct kgsl_process_private *kgsl_process_private_new(
 
 	/* Search in the process list */
 	list_for_each_entry(private, &kgsl_driver.process_list, list) {
-		if (private->pid == cur_pid) {
+		if (private->pid == cur_pid && private->device == device) {
 			if (!kgsl_process_private_get(private)) {
 				/*
 				 * This will happen only if refcount is zero
@@ -1357,6 +1360,7 @@ static struct kgsl_process_private *kgsl_process_private_new(
 
 	private->fd_count = 1;
 	private->pid = cur_pid;
+	private->device = device;
 	private->mm = current->mm;
 	mmgrab(current->mm);
 	get_task_comm(private->comm, current->group_leader);

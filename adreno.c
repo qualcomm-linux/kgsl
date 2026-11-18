@@ -4926,6 +4926,9 @@ static int adreno_secure_pt_hibernate(struct adreno_device *adreno_dev)
 
 	read_lock(&kgsl_driver.proclist_lock);
 	list_for_each_entry(process, &kgsl_driver.process_list, list) {
+		if (process->device != device)
+			continue;
+
 		idr_for_each_entry(&process->mem_idr, entry, id) {
 			memdesc = &entry->memdesc;
 			if (!kgsl_memdesc_is_secured(memdesc) ||
@@ -4997,6 +5000,9 @@ static int adreno_secure_pt_restore(struct adreno_device *adreno_dev)
 
 	read_lock(&kgsl_driver.proclist_lock);
 	list_for_each_entry(process, &kgsl_driver.process_list, list) {
+		if (process->device != device)
+			continue;
+
 		idr_for_each_entry(&process->mem_idr, entry, id) {
 			memdesc = &entry->memdesc;
 			if (!kgsl_memdesc_is_secured(memdesc) ||
