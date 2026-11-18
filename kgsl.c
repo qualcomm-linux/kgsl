@@ -1494,18 +1494,24 @@ static struct kgsl_process_private *kgsl_process_private_open(
 int kgsl_gpu_frame_count(pid_t pid, u64 *frame_count)
 {
 	struct kgsl_process_private *p;
+	bool found = false;
 
 	if (!frame_count)
 		return -EINVAL;
 
-	p = kgsl_process_private_find(pid);
-	if (!p)
-		return -ENOENT;
+	*frame_count = 0;
 
-	*frame_count = atomic64_read(&p->frame_count);
-	kgsl_process_private_put(p);
+	/* Aggregate frame counts across all devices for this PID */
+	read_lock(&kgsl_driver.proclist_lock);
+	list_for_each_entry(p, &kgsl_driver.process_list, list) {
+		if (pid_nr(p->pid) == pid) {
+			*frame_count += atomic64_read(&p->frame_count);
+			found = true;
+		}
+	}
+	read_unlock(&kgsl_driver.proclist_lock);
 
-	return 0;
+	return found ? 0 : -ENOENT;
 }
 EXPORT_SYMBOL(kgsl_gpu_frame_count);
 
