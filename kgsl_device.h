@@ -566,6 +566,33 @@ struct kgsl_dcvs_profile_private {
 };
 
 /**
+ * struct kgsl_process_shared - State of a KGSL process that is not tied to a
+ * device
+ * @refs: Number of process_private structures that use this object, changed
+ * under kgsl_driver.process_mutex
+ * @kobj: kobject for the proc/<pid> sysfs directory
+ * @kobj_memtype: kobject for the proc/<pid>/memtype sysfs directory
+ * @stats: Memory allocation statistics of the process
+ * @gpumem_mapped: KGSL memory of the process mapped in its address space
+ * @state: Reclaim state of the process, KGSL_PROC_STATE
+ *
+ * There is one of these for each process that has KGSL open. The sysfs files
+ * of the process live here so that they keep a single proc/<pid> directory,
+ * and the statistics here are kept for the process as a whole.
+ */
+struct kgsl_process_shared {
+	refcount_t refs;
+	struct kobject kobj;
+	struct kobject kobj_memtype;
+	struct {
+		atomic64_t cur;
+		uint64_t max;
+	} stats[KGSL_MEM_ENTRY_MAX];
+	atomic64_t gpumem_mapped;
+	unsigned long state;
+};
+
+/**
  * struct kgsl_process_private -  Private structure for a KGSL process (across
  * all devices)
  * @priv: Internal flags, use KGSL_PROCESS_* values
@@ -576,10 +603,7 @@ struct kgsl_dcvs_profile_private {
  * @refcount: kref object for reference counting the process
  * @idr: Iterator for assigning IDs to memory allocations
  * @pagetable: Pointer to the pagetable owned by this process
- * @kobj: Pointer to a kobj for the sysfs directory for this process
  * @debug_root: Pointer to the debugfs root for this process
- * @stats: Memory allocation statistics for this process
- * @gpumem_mapped: KGSL memory mapped in the process address space
  * @syncsource_idr: sync sources created by this process
  * @syncsource_lock: Spinlock to protect the syncsource idr
  * @fd_count: Counter for the number of FDs for this process
@@ -598,13 +622,9 @@ struct kgsl_process_private {
 	struct kgsl_pagetable *pagetable;
 	struct list_head list;
 	struct list_head reclaim_list;
-	struct kobject kobj;
 	struct dentry *debug_root;
-	struct {
-		atomic64_t cur;
-		uint64_t max;
-	} stats[KGSL_MEM_ENTRY_MAX];
-	atomic64_t gpumem_mapped;
+	/** @shared: State of the process that is not tied to a device */
+	struct kgsl_process_shared *shared;
 	struct idr syncsource_idr;
 	spinlock_t syncsource_lock;
 	int fd_count;
@@ -612,7 +632,7 @@ struct kgsl_process_private {
 	spinlock_t ctxt_count_lock;
 	atomic64_t frame_count;
 	/**
-	 * @state: state consisting KGSL_PROC_STATE and KGSL_PROC_PINNED_STATE
+	 * @state: state consisting KGSL_PROC_PINNED_STATE
 	 */
 	unsigned long state;
 	/**
@@ -633,11 +653,6 @@ struct kgsl_process_private {
 	 * @cmd_count: The number of cmds that are active for the process
 	 */
 	atomic_t cmd_count;
-	/**
-	 * @kobj_memtype: Pointer to a kobj for memtype sysfs directory for this
-	 * process
-	 */
-	struct kobject kobj_memtype;
 	/**
 	 * @private_mutex: Mutex lock to protect kgsl_process_private
 	 */
@@ -1095,6 +1110,8 @@ void kgsl_process_private_put(struct kgsl_process_private *private);
 void kgsl_process_private_put_deferred(struct kgsl_process_private *private);
 
 struct kgsl_process_private *kgsl_process_private_find(pid_t pid);
+int kgsl_process_private_get_all(struct kgsl_process_shared *shared,
+		struct kgsl_process_private **privs);
 
 /*
  * A helper macro to print out "not enough memory functions" - this

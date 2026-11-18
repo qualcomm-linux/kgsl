@@ -436,7 +436,7 @@ kgsl_mem_entry_destroy(struct kref *kref)
 	 * allocations subtract before freeing memdesc
 	 */
 	if (!(entry->memdesc.flags & KGSL_MEMFLAGS_VBO))
-		atomic64_sub(entry->memdesc.size, &entry->priv->stats[memtype].cur);
+		atomic64_sub(entry->memdesc.size, &entry->priv->shared->stats[memtype].cur);
 
 	/* Detach from process list */
 	kgsl_mem_entry_detach_process(entry);
@@ -969,6 +969,55 @@ static void kgsl_put_work_period(struct gpu_work_period *wp)
 		kref_put(&wp->refcount, kgsl_work_period_release);
 }
 
+/*
+ * Get the kgsl_process_shared of the process @pid. If another process_private
+ * of the process exists it already has one, so use that. Otherwise allocate a
+ * new one and create the sysfs files of the process. Caller must hold
+ * kgsl_driver.process_mutex. All adds to and removals from the process list
+ * hold it, so the list is walked here without proclist_lock.
+ */
+static struct kgsl_process_shared *kgsl_process_shared_get(
+		struct kgsl_device *device, struct pid *pid)
+{
+	struct kgsl_process_private *p;
+	struct kgsl_process_shared *shared;
+
+	/*
+	 * The process list only changes under process_mutex, which the caller
+	 * holds. So the list can be walked here without proclist_lock.
+	 */
+	list_for_each_entry(p, &kgsl_driver.process_list, list) {
+		if (p->pid == pid) {
+			refcount_inc(&p->shared->refs);
+			return p->shared;
+		}
+	}
+
+	shared = kzalloc(sizeof(*shared), GFP_KERNEL);
+	if (!shared)
+		return ERR_PTR(-ENOMEM);
+
+	refcount_set(&shared->refs, 1);
+	kgsl_reclaim_proc_shared_init(shared);
+
+	kgsl_process_init_sysfs(device, shared, pid_nr(pid));
+
+	return shared;
+}
+
+/*
+ * Drop a reference to @shared. The last reference removes the sysfs directory
+ * of the process and frees @shared. Caller must hold kgsl_driver.process_mutex.
+ */
+static void kgsl_process_shared_put(struct kgsl_process_shared *shared)
+{
+	if (!refcount_dec_and_test(&shared->refs))
+		return;
+
+	kgsl_process_uninit_sysfs(shared);
+	kfree(shared);
+}
+
 /**
  * kgsl_destroy_process_private() - Cleanup function to free process private
  * @kref: - Pointer to object being destroyed's kref struct
@@ -994,8 +1043,6 @@ static void kgsl_destroy_process_private(struct kref *kref)
 	 */
 	mutex_lock(&kgsl_driver.process_mutex);
 	debugfs_remove_recursive(private->debug_root);
-	kobject_put(&private->kobj_memtype);
-	kobject_put(&private->kobj);
 
 	/* When using global pagetables, do not detach global pagetable */
 	if (private->pagetable->name != KGSL_MMU_GLOBAL_PT)
@@ -1005,6 +1052,12 @@ static void kgsl_destroy_process_private(struct kref *kref)
 	write_lock(&kgsl_driver.proclist_lock);
 	list_del(&private->list);
 	write_unlock(&kgsl_driver.proclist_lock);
+
+	/*
+	 * Readers of the process list use private->shared, so put it only
+	 * after the process struct is off the list
+	 */
+	kgsl_process_shared_put(private->shared);
 	mutex_unlock(&kgsl_driver.process_mutex);
 
 	kfree(private->cmdline);
@@ -1081,6 +1134,41 @@ struct kgsl_process_private *kgsl_process_private_find(pid_t pid)
 	read_unlock(&kgsl_driver.proclist_lock);
 
 	return private;
+}
+
+/**
+ * kgsl_process_private_get_all() - Get the process structs of a process
+ * @shared: The kgsl_process_shared of the process
+ * @privs: Array of KGSL_DEVICE_MAX entries to store the process structs in
+ *
+ * Take a reference to each process struct that uses @shared and store it in
+ * @privs. Process structs that are being destroyed are skipped. The caller
+ * must put each reference back with kgsl_process_private_put() or
+ * kgsl_process_private_put_deferred().
+ *
+ * Return: the number of process structs stored in @privs.
+ */
+int kgsl_process_private_get_all(struct kgsl_process_shared *shared,
+		struct kgsl_process_private **privs)
+{
+	struct kgsl_process_private *p;
+	int count = 0;
+
+	read_lock(&kgsl_driver.proclist_lock);
+	list_for_each_entry(p, &kgsl_driver.process_list, list) {
+		if (p->shared != shared)
+			continue;
+
+		/* A process has at most one live process struct per device */
+		if (WARN_ON_ONCE(count == KGSL_DEVICE_MAX))
+			break;
+
+		if (kgsl_process_private_get(p))
+			privs[count++] = p;
+	}
+	read_unlock(&kgsl_driver.proclist_lock);
+
+	return count;
 }
 
 void kgsl_work_period_update(struct kgsl_device *device,
@@ -1247,10 +1335,20 @@ static struct kgsl_process_private *kgsl_process_private_new(
 		return ERR_PTR(-ENOMEM);
 	}
 
+	private->shared = kgsl_process_shared_get(device, cur_pid);
+	if (IS_ERR(private->shared)) {
+		int err = PTR_ERR(private->shared);
+
+		put_pid(cur_pid);
+		kfree(private);
+		return ERR_PTR(err);
+	}
+
 	private->period = kgsl_get_work_period(current_uid().val);
 	if (IS_ERR(private->period)) {
 		int err = PTR_ERR(private->period);
 
+		kgsl_process_shared_put(private->shared);
 		kfree(private);
 		return ERR_PTR(err);
 	}
@@ -1279,6 +1377,7 @@ static struct kgsl_process_private *kgsl_process_private_new(
 	if (IS_ERR(private->pagetable)) {
 		int err = PTR_ERR(private->pagetable);
 
+		kgsl_process_shared_put(private->shared);
 		kgsl_put_work_period(private->period);
 		idr_destroy(&private->mem_idr);
 		idr_destroy(&private->syncsource_idr);
@@ -1293,7 +1392,6 @@ static struct kgsl_process_private *kgsl_process_private_new(
 	/* Allocate profile memory for gmu based DCVS targets */
 	device->ftbl->alloc_dcvs_profile_memory(device, private);
 	mutex_init(&private->profile.profile_mutex);
-	kgsl_process_init_sysfs(device, private);
 	kgsl_process_init_debugfs(private);
 	write_lock(&kgsl_driver.proclist_lock);
 	list_add(&private->list, &kgsl_driver.process_list);
@@ -3263,10 +3361,11 @@ static long _gpuobj_map_dma_buf(struct kgsl_device *device,
 static void kgsl_process_add_stats(struct kgsl_process_private *priv,
 	unsigned int type, uint64_t size)
 {
-	u64 ret = atomic64_add_return(size, &priv->stats[type].cur);
+	struct kgsl_process_shared *shared = priv->shared;
+	u64 ret = atomic64_add_return(size, &shared->stats[type].cur);
 
-	if (ret > priv->stats[type].max)
-		priv->stats[type].max = ret;
+	if (ret > shared->stats[type].max)
+		shared->stats[type].max = ret;
 }
 
 u64 kgsl_get_stats(pid_t pid)
@@ -3282,7 +3381,7 @@ u64 kgsl_get_stats(pid_t pid)
 	if (!process)
 		return 0;
 
-	ret = atomic64_read(&process->stats[KGSL_MEM_ENTRY_KERNEL].cur);
+	ret = atomic64_read(&process->shared->stats[KGSL_MEM_ENTRY_KERNEL].cur);
 	kgsl_process_private_put(process);
 
 	return ret;
@@ -4719,7 +4818,7 @@ kgsl_gpumem_vm_close(struct vm_area_struct *vma)
 	 * gone away
 	 */
 	if (!atomic_dec_return(&entry->map_count))
-		atomic64_sub(entry->memdesc.size, &entry->priv->gpumem_mapped);
+		atomic64_sub(entry->memdesc.size, &entry->priv->shared->gpumem_mapped);
 
 	kgsl_mem_entry_put(entry);
 }
@@ -5060,7 +5159,7 @@ static int kgsl_mmap(struct file *file, struct vm_area_struct *vma)
 	vma->vm_pgoff = 0;
 
 	if (atomic_inc_return(&entry->map_count) == 1)
-		atomic64_add(entry->memdesc.size, &entry->priv->gpumem_mapped);
+		atomic64_add(entry->memdesc.size, &entry->priv->shared->gpumem_mapped);
 
 	trace_kgsl_mem_mmap(entry, vma->vm_start);
 	return 0;
