@@ -249,7 +249,7 @@ void kgsl_mmu_detach_pagetable(struct kgsl_pagetable *pagetable);
 int kgsl_mmu_svm_range(struct kgsl_pagetable *pagetable,
 		uint64_t *lo, uint64_t *hi, uint64_t memflags);
 
-struct kgsl_pagetable *kgsl_get_pagetable(unsigned long name);
+struct kgsl_pagetable *kgsl_get_pagetable(struct kgsl_mmu *mmu, unsigned long name);
 
 /*
  * Static inline functions of MMU that simply call the SMMU specific

@@ -1717,7 +1717,7 @@ static struct kgsl_pagetable *kgsl_iommu_getpagetable(struct kgsl_mmu *mmu,
 	struct kgsl_pagetable *pt;
 
 	/* If we already know the pagetable, return it */
-	pt = kgsl_get_pagetable(name);
+	pt = kgsl_get_pagetable(mmu, name);
 	if (pt)
 		return pt;
 

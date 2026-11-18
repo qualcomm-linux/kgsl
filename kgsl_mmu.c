@@ -36,13 +36,16 @@ static void kgsl_destroy_pagetable(struct kref *kref)
 }
 
 struct kgsl_pagetable *
-kgsl_get_pagetable(unsigned long name)
+kgsl_get_pagetable(struct kgsl_mmu *mmu, unsigned long name)
 {
 	struct kgsl_pagetable *pt, *ret = NULL;
 	unsigned long flags;
 
 	spin_lock_irqsave(&kgsl_driver.ptlock, flags);
 	list_for_each_entry(pt, &kgsl_driver.pagetable_list, list) {
+		if (pt->mmu != mmu)
+			continue;
+
 		if (name == pt->name && kref_get_unless_zero(&pt->refcount)) {
 			ret = pt;
 			break;
@@ -279,6 +282,9 @@ kgsl_mmu_log_fault_addr(struct kgsl_mmu *mmu, u64 pt_base,
 
 	spin_lock(&kgsl_driver.ptlock);
 	list_for_each_entry(pt, &kgsl_driver.pagetable_list, list) {
+		if (pt->mmu != mmu)
+			continue;
+
 		if (kgsl_mmu_pagetable_get_ttbr0(pt) == MMU_SW_PT_BASE(pt_base)) {
 			if ((addr & ~(PAGE_SIZE-1)) == pt->fault_addr) {
 				ret = 1;
@@ -637,7 +643,7 @@ static struct kgsl_pagetable *nommu_getpagetable(struct kgsl_mmu *mmu,
 	struct kgsl_pagetable *pagetable;
 	struct kgsl_global_memdesc *md;
 
-	pagetable = kgsl_get_pagetable(KGSL_MMU_GLOBAL_PT);
+	pagetable = kgsl_get_pagetable(mmu, KGSL_MMU_GLOBAL_PT);
 
 	if (pagetable == NULL) {
 		pagetable = kzalloc(sizeof(*pagetable), GFP_KERNEL);
