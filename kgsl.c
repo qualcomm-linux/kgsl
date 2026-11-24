@@ -1563,7 +1563,9 @@ err:
 	if (result) {
 		filep->private_data = NULL;
 		kfree(dev_priv);
-		pm_runtime_put(&device->pdev->dev);
+		/* Only drop the reference that was taken above */
+		if (!of_device_is_compatible(device->pdev->dev.of_node, "qcom,adreno"))
+			pm_runtime_put(&device->pdev->dev);
 	}
 	return result;
 }
