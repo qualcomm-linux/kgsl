@@ -2176,8 +2176,7 @@ int adreno_device_probe(struct platform_device *pdev,
 	 * Add kgsl_3d0_reg_memory and cx_mem/cx_misc region early
 	 * to access softSKU register inside adreno_setup_speedbin().
 	 */
-	status = kgsl_regmap_init(pdev, &device->regmap, "kgsl_3d0_reg_memory",
-		&adreno_regmap_ops, device);
+	status = kgsl_regmap_init(device, "kgsl_3d0_reg_memory", &adreno_regmap_ops);
 	if (status)
 		goto err;
 

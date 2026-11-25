@@ -7,6 +7,7 @@
 #ifndef KGSL_REGMAP_H
 #define KGSL_REGMAP_H
 
+struct kgsl_device;
 struct kgsl_regmap;
 struct kgsl_regmap_region;
 
@@ -54,6 +55,8 @@ struct kgsl_regmap {
 	int count;
 	/** @use_relaxed: To use relaxed variant of IO access API */
 	bool use_relaxed;
+	/** @device: The KGSL device of the registers, for traces and warnings */
+	struct kgsl_device *device;
 };
 
 /**
@@ -87,22 +90,21 @@ int kgsl_regmap_init_region(struct kgsl_regmap *regmap,
 		void *priv);
 
 /**
- * kgsl_regmap_init - Initialize a regmap
- * @pdev: Pointer to the platform device that owns @name
- * @regmap: Pointer to the regmap to initialize
+ * kgsl_regmap_init - Initialize the regmap of a device
+ * @device: The KGSL device that the registers belong to
  * @name: Name of the resource to map
- * @ops: Pointer to the regmap ops for this region
- * @priv: Private data to pass to the regmap ops
+ * @ops: Pointer to the regmap ops for this region. They get @device as their
+ * private data.
  *
- * Initialize a regmap and set the resource @name as the base region in the
- * regmap. All other regions will be indexed from the start of this region.
- * This will nominally be the start of the GPU register region.
+ * Initialize the regmap of @device and set the resource @name of its platform
+ * device as the base region in the regmap. All other regions will be indexed
+ * from the start of this region. This will nominally be the start of the GPU
+ * register region.
  *
  * Return: 0 on success or negative error on failure.
  */
-int kgsl_regmap_init(struct platform_device *pdev, struct kgsl_regmap *regmap,
-		const char *name, const struct kgsl_regmap_ops *ops,
-		void *priv);
+int kgsl_regmap_init(struct kgsl_device *device, const char *name,
+		const struct kgsl_regmap_ops *ops);
 
 /**
  * kgsl_regmap_add_region - Add a region to an existing regmap
@@ -269,6 +271,7 @@ struct kgsl_regmap_region *kgsl_regmap_get_region(struct kgsl_regmap *regmap,
 
 /**
  * kgsl_regmap_poll_read - A helper function for kgsl_regmap_read_poll_timeout
+ * @regmap: The regmap of @region
  * @region: Pointer to a &struct kgsl_regmap_region
  * @offset: Offset to read
  * @val: Pointer for the result
@@ -278,8 +281,8 @@ struct kgsl_regmap_region *kgsl_regmap_get_region(struct kgsl_regmap *regmap,
  *
  * Return: 0 on success or -ENODEV if the region is NULL.
  */
-int kgsl_regmap_poll_read(struct kgsl_regmap_region *region, u32 offset,
-		u32 *val);
+int kgsl_regmap_poll_read(struct kgsl_regmap *regmap,
+		struct kgsl_regmap_region *region, u32 offset, u32 *val);
 
 #define kgsl_regmap_read_poll_timeout(regmap, offset, val, cond,		\
 		sleep_us, timeout_us)						\
@@ -291,7 +294,8 @@ int kgsl_regmap_poll_read(struct kgsl_regmap_region *region, u32 offset,
 	if (region && region->ops && region->ops->preaccess)			\
 		region->ops->preaccess(region);					\
 	__tmp = read_poll_timeout(kgsl_regmap_poll_read, __ret, __ret || (cond),\
-			sleep_us, timeout_us, false, region, offset, &(val));	\
+			sleep_us, timeout_us, false, regmap, region, offset,	\
+			&(val));						\
 	__ret ?: __tmp;								\
 })
 

@@ -8,6 +8,7 @@
 #include <linux/minmax.h>
 #include <linux/platform_device.h>
 
+#include "kgsl_device.h"
 #include "kgsl_regmap.h"
 #include "kgsl_trace.h"
 
@@ -38,10 +39,11 @@ int kgsl_regmap_init_region(struct kgsl_regmap *regmap,
 /* Initialize the regmap with the base region.  All added regions will be offset
  * from this base
  */
-int kgsl_regmap_init(struct platform_device *pdev, struct kgsl_regmap *regmap,
-		const char *name, const struct kgsl_regmap_ops *ops,
-		void *priv)
+int kgsl_regmap_init(struct kgsl_device *device, const char *name,
+		const struct kgsl_regmap_ops *ops)
 {
+	struct platform_device *pdev = device->pdev;
+	struct kgsl_regmap *regmap = &device->regmap;
 	struct kgsl_regmap_region *region;
 	struct resource *res;
 	int ret;
@@ -51,9 +53,10 @@ int kgsl_regmap_init(struct platform_device *pdev, struct kgsl_regmap *regmap,
 		return -ENODEV;
 
 	regmap->base = res;
+	regmap->device = device;
 
 	region = &regmap->region[0];
-	ret = kgsl_regmap_init_region(regmap, pdev, region, res, ops, priv);
+	ret = kgsl_regmap_init_region(regmap, pdev, region, res, ops, device);
 
 	if (!ret)
 		regmap->count = 1;
@@ -121,7 +124,8 @@ u32 kgsl_regmap_read(struct kgsl_regmap *regmap, u32 offset)
 	struct kgsl_regmap_region *region = kgsl_regmap_get_region(regmap, offset);
 	u32 val;
 
-	if (WARN(!region, "Out of bounds register read offset: 0x%x\n", offset))
+	if (WARN(!region, "%s: Out of bounds register read offset: 0x%x\n",
+		dev_name(&regmap->device->pdev->dev), offset))
 		return 0;
 
 	if (region->ops && region->ops->preaccess)
@@ -141,7 +145,8 @@ void kgsl_regmap_write(struct kgsl_regmap *regmap, u32 value, u32 offset)
 {
 	struct kgsl_regmap_region *region = kgsl_regmap_get_region(regmap, offset);
 
-	if (WARN(!region, "Out of bounds register write offset: 0x%x\n", offset))
+	if (WARN(!region, "%s: Out of bounds register write offset: 0x%x\n",
+		dev_name(&regmap->device->pdev->dev), offset))
 		return;
 
 	if (region->ops && region->ops->preaccess)
@@ -154,7 +159,7 @@ void kgsl_regmap_write(struct kgsl_regmap *regmap, u32 value, u32 offset)
 	} else {
 		writel(value, region_addr(region, offset));
 	}
-	trace_kgsl_regwrite(offset, value);
+	trace_kgsl_regwrite(regmap->device, offset, value);
 }
 
 void kgsl_regmap_multi_write(struct kgsl_regmap *regmap,
@@ -172,8 +177,8 @@ void kgsl_regmap_multi_write(struct kgsl_regmap *regmap,
 	for (i = 0; i < count; i++) {
 		region = kgsl_regmap_get_region(regmap, list[i].offset);
 
-		if (WARN(!region, "Out of bounds register write offset: 0x%x\n",
-			list[i].offset))
+		if (WARN(!region, "%s: Out of bounds register write offset: 0x%x\n",
+			dev_name(&regmap->device->pdev->dev), list[i].offset))
 			continue;
 
 		/*
@@ -192,7 +197,7 @@ void kgsl_regmap_multi_write(struct kgsl_regmap *regmap,
 		prev = region;
 
 		writel_relaxed(list[i].val, region_addr(region, list[i].offset));
-		trace_kgsl_regwrite(list[i].offset, list[i].val);
+		trace_kgsl_regwrite(regmap->device, list[i].offset, list[i].val);
 	}
 }
 
@@ -202,8 +207,8 @@ void kgsl_regmap_rmw(struct kgsl_regmap *regmap, u32 offset, u32 mask,
 	struct kgsl_regmap_region *region = kgsl_regmap_get_region(regmap, offset);
 	u32 val;
 
-	if (WARN(!region, "Out of bounds register read-modify-write offset: 0x%x\n",
-		offset))
+	if (WARN(!region, "%s: Out of bounds register read-modify-write offset: 0x%x\n",
+		dev_name(&regmap->device->pdev->dev), offset))
 		return;
 
 	if (region->ops && region->ops->preaccess)
@@ -220,7 +225,7 @@ void kgsl_regmap_rmw(struct kgsl_regmap *regmap, u32 offset, u32 mask,
 		mb();
 		writel((val & ~mask) | or, region_addr(region, offset));
 	}
-	trace_kgsl_regwrite(offset, (val & ~mask) | or);
+	trace_kgsl_regwrite(regmap->device, offset, (val & ~mask) | or);
 }
 
 void kgsl_regmap_bulk_write(struct kgsl_regmap *regmap, u32 offset,
@@ -228,7 +233,8 @@ void kgsl_regmap_bulk_write(struct kgsl_regmap *regmap, u32 offset,
 {
 	struct kgsl_regmap_region *region = kgsl_regmap_get_region(regmap, offset);
 
-	if (WARN(!region, "Out of bounds register bulk write offset: 0x%x\n", offset))
+	if (WARN(!region, "%s: Out of bounds register bulk write offset: 0x%x\n",
+		dev_name(&regmap->device->pdev->dev), offset))
 		return;
 
 	if (region->ops && region->ops->preaccess)
@@ -239,7 +245,8 @@ void kgsl_regmap_bulk_write(struct kgsl_regmap *regmap, u32 offset,
 	 * cross boundaries
 	 */
 	if (WARN((offset - region->offset) + dwords > region->size,
-		"OUt of bounds bulk write size: 0x%x\n", offset + dwords))
+		"%s: OUt of bounds bulk write size: 0x%x\n",
+		dev_name(&regmap->device->pdev->dev), offset + dwords))
 		return;
 
 	/* Make sure all pending write are done first */
@@ -252,7 +259,8 @@ void kgsl_regmap_bulk_read(struct kgsl_regmap *regmap, u32 offset,
 {
 	struct kgsl_regmap_region *region = kgsl_regmap_get_region(regmap, offset);
 
-	if (WARN(!region, "Out of bounds register bulk read offset: 0x%x\n", offset))
+	if (WARN(!region, "%s: Out of bounds register bulk read offset: 0x%x\n",
+		dev_name(&regmap->device->pdev->dev), offset))
 		return;
 
 	if (region->ops && region->ops->preaccess)
@@ -263,7 +271,8 @@ void kgsl_regmap_bulk_read(struct kgsl_regmap *regmap, u32 offset,
 	 * cross boundaries
 	 */
 	if (WARN((offset - region->offset) + dwords > region->size,
-		"Out of bounds bulk read size: 0x%x\n", offset + dwords))
+		"%s: Out of bounds bulk read size: 0x%x\n",
+		dev_name(&regmap->device->pdev->dev), offset + dwords))
 		return;
 
 	memcpy_fromio(region_addr(region, offset), data, dwords << 2);
@@ -340,11 +349,12 @@ void kgsl_regmap_read_indexed_interleaved(struct kgsl_regmap *regmap, u32 addr,
 }
 
 /* A special helper function to work with read_poll_timeout */
-int kgsl_regmap_poll_read(struct kgsl_regmap_region *region, u32 offset,
-		u32 *val)
+int kgsl_regmap_poll_read(struct kgsl_regmap *regmap,
+		struct kgsl_regmap_region *region, u32 offset, u32 *val)
 {
 	/* FIXME: WARN on !region? */
-	if (WARN(!region, "Out of bounds poll read: 0x%x\n", offset))
+	if (WARN(!region, "%s: Out of bounds poll read: 0x%x\n",
+		dev_name(&regmap->device->pdev->dev), offset))
 		return -ENODEV;
 
 	*val = readl_relaxed(region_addr(region, offset));
