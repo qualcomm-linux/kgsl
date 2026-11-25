@@ -99,7 +99,8 @@ static int setup_dependency_domain_tbl(struct adreno_device *adreno_dev, u32 *vo
 
 		/* If we did not find a matching VLVL level then abort */
 		if (!found_match) {
-			pr_err("kgsl: Unsupported cx corner: %u\n", cx_vlvl[i]);
+			dev_err(GMU_PDEV_DEV(KGSL_DEVICE(adreno_dev)),
+				"Unsupported cx corner: %u\n", cx_vlvl[i]);
 			return -EINVAL;
 		}
 
@@ -204,7 +205,7 @@ static int setup_gx_arc_votes(struct adreno_device *adreno_dev,
 	table->gpu_level_num = pwr->num_pwrlevels + 1;
 
 	if (table->gpu_level_num > ARRAY_SIZE(vlvl_tbl)) {
-		dev_err(device->dev,
+		dev_err(GMU_PDEV_DEV(device),
 			"Defined more GPU DCVS levels than RPMh can support\n");
 		return -ERANGE;
 	}
@@ -376,13 +377,13 @@ int gen8_build_rpmh_tables(struct adreno_device *adreno_dev)
 
 	ret = build_dcvs_table(adreno_dev);
 	if (ret) {
-		dev_err(adreno_dev->dev.dev, "Failed to build dcvs table\n");
+		dev_err(GMU_PDEV_DEV(KGSL_DEVICE(adreno_dev)), "Failed to build dcvs table\n");
 		return ret;
 	}
 
 	ret = build_bw_table(adreno_dev);
 	if (ret)
-		dev_err(adreno_dev->dev.dev, "Failed to build bw table\n");
+		dev_err(GMU_PDEV_DEV(KGSL_DEVICE(adreno_dev)), "Failed to build bw table\n");
 
 	return ret;
 }

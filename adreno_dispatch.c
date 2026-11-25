@@ -2799,7 +2799,7 @@ int adreno_dispatcher_idle(struct adreno_device *adreno_dev)
 				msecs_to_jiffies(ADRENO_IDLE_TIMEOUT));
 		if (ret == 0) {
 			ret = -ETIMEDOUT;
-			WARN(1, "Dispatcher halt timeout\n");
+			dev_WARN(device->dev, "Dispatcher halt timeout\n");
 		} else if (ret < 0) {
 			dev_err(device->dev, "Dispatcher halt failed %d\n", ret);
 		} else {

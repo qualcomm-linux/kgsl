@@ -850,23 +850,23 @@ void gmu_core_dev_force_first_boot(struct kgsl_device *device);
 
 /**
  * gmu_core_set_vrb_register - set vrb register value at specified index
- * @vrb: GMU virtual register bank memory
+ * @device: KGSL device whose GMU virtual register bank (VRB) is used
  * @index: vrb index to write the value
  * @val: value to be writen into vrb
  *
  * Return: Negative error on failure and zero on success.
  */
-int gmu_core_set_vrb_register(struct kgsl_memdesc *vrb, u32 index, u32 val);
+int gmu_core_set_vrb_register(struct kgsl_device *device, u32 index, u32 val);
 
 /**
  * gmu_core_get_vrb_register - get vrb register value at specified index
- * @vrb: GMU virtual register bank memory
+ * @device: KGSL device whose GMU virtual register bank (VRB) is used
  * @index: vrb index to write the value
  * @val: Pointer to update the data after reading from vrb
  *
  * Return: Negative error on failure and zero on success.
  */
-int gmu_core_get_vrb_register(struct kgsl_memdesc *vrb, u32 index, u32 *val);
+int gmu_core_get_vrb_register(struct kgsl_device *device, u32 index, u32 *val);
 
 /**
  * gmu_core_process_trace_data - Process gmu trace buffer data writes to default linux trace buffer

@@ -1246,7 +1246,8 @@ static void _setup_throttling_counters(struct adreno_device *adreno_dev)
 			&adreno_dev->gpmu_throttle_counters[i], NULL);
 	}
 
-	WARN_ONCE(ret, "Unable to get one or more clock throttling registers\n");
+	dev_WARN_ONCE(KGSL_DEVICE(adreno_dev)->dev, ret,
+		"Unable to get one or more clock throttling registers\n");
 }
 
 /*

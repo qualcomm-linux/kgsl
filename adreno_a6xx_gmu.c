@@ -939,7 +939,7 @@ int a6xx_gmu_oob_set(struct kgsl_device *device,
 		if (req == oob_perfcntr)
 			gmu->num_oob_perfcntr--;
 		ret = -ETIMEDOUT;
-		WARN(1, "OOB request %s timed out\n", oob_to_str(req));
+		dev_WARN(device->dev, "OOB request %s timed out\n", oob_to_str(req));
 		gmu_core_fault_snapshot(device, GMU_FAULT_OOB_SET);
 		trigger_reset_recovery(adreno_dev, req);
 	}
@@ -3372,7 +3372,7 @@ static void a6xx_gmu_pm_resume(struct adreno_device *adreno_dev)
 	struct a6xx_gmu_device *gmu = to_a6xx_gmu(adreno_dev);
 
 	if (WARN(!test_bit(GMU_PRIV_PM_SUSPEND, &gmu->flags),
-		"resume invoked without a suspend\n"))
+		"%s: resume invoked without a suspend\n", dev_name(device->dev)))
 		return;
 
 	adreno_put_gpu_halt(adreno_dev);

@@ -4417,8 +4417,7 @@ u32 gen8_hwsched_preempt_count_get(struct adreno_device *adreno_dev)
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 	int ret, preempt_count = 0;
 
-	ret = gmu_core_get_vrb_register(device->gmu_core.vrb,
-			VRB_PREEMPT_COUNT_TOTAL, &preempt_count);
+	ret = gmu_core_get_vrb_register(device, VRB_PREEMPT_COUNT_TOTAL, &preempt_count);
 	if (ret)
 		return 0;
 

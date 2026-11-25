@@ -400,7 +400,7 @@ static bool _gen7_do_crashdump(struct kgsl_device *device)
 
 	kgsl_regwrite(device, GEN7_CP_CRASH_DUMP_CNTL, 0);
 
-	if (WARN(!(reg & 0x2), "Crashdumper timed out\n")) {
+	if (WARN(!(reg & 0x2), "%s: Crashdumper timed out\n", dev_name(device->dev))) {
 		/*
 		 * Gen7 crash dumper script is broken down into multiple chunks
 		 * and script will be invoked multiple times to capture snapshot
@@ -1670,7 +1670,7 @@ done:
 	regs_ptr = (const u32 *)gen7_snapshot_block_list->cx_misc_regs;
 
 	if (!kgsl_regmap_valid_offset(&device->regmap, regs_ptr[0])) {
-		WARN_ONCE(1, "cx_misc registers are not defined in device tree");
+		dev_WARN_ONCE(device->dev, 1, "cx_misc registers are not defined in device tree");
 		return;
 	}
 

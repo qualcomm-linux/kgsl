@@ -1028,15 +1028,13 @@ static int adreno_of_parse_legacy_pwrlevels(struct adreno_device *adreno_dev,
 
 		ret = of_property_read_u32(child, "reg", &index);
 		if (ret) {
-			dev_err(device->dev, "%pOF: powerlevel index not found\n",
-				child);
+			dev_err(&device->pdev->dev, "%pOF: powerlevel index not found\n", child);
 			goto out;
 		}
 
 		ret = of_property_read_u32(child, "qcom,gpu-freq", &freq);
 		if (ret) {
-			dev_err(device->dev, "%pOF: Unable to read qcom,gpu-freq\n",
-				child);
+			dev_err(&device->pdev->dev, "%pOF: Unable to read qcom,gpu-freq\n", child);
 			goto out;
 		}
 
@@ -1046,21 +1044,19 @@ static int adreno_of_parse_legacy_pwrlevels(struct adreno_device *adreno_dev,
 
 		ret = of_property_read_u32(child, "qcom,level", &voltage);
 		if (ret) {
-			dev_err(device->dev, "%pOF: Unable to read qcom,level\n",
-				child);
+			dev_err(&device->pdev->dev, "%pOF: Unable to read qcom,level\n", child);
 			goto out;
 		}
 
 		ret = kgsl_of_property_read_ddrtype(child, "qcom,bus-freq",
 			&bus);
 		if (ret) {
-			dev_err(device->dev, "%pOF:Unable to read qcom,bus-freq\n",
-				child);
+			dev_err(&device->pdev->dev, "%pOF:Unable to read qcom,bus-freq\n", child);
 			goto out;
 		}
 
 		if (index >= ARRAY_SIZE(pwr->pwrlevels)) {
-			dev_err(device->dev, "%pOF: Pwrlevel index %d is out of range\n",
+			dev_err(&device->pdev->dev, "%pOF: Pwrlevel index %d is out of range\n",
 				child, index);
 			continue;
 		}
@@ -1201,7 +1197,7 @@ static int adreno_parse_ib_votes(struct kgsl_device *device,
 			;
 
 		if (i == pwr->ddr_table_count) {
-			dev_err(device->dev, "%pOF: bus_freq %u not found in ddr_table\n",
+			dev_err(&device->pdev->dev, "%pOF: bus_freq %u not found in ddr_table\n",
 				child, bus_freq);
 			return -EINVAL;
 		}
@@ -1215,7 +1211,7 @@ static int adreno_parse_ib_votes(struct kgsl_device *device,
 	}
 
 	/* Neither "qcom,bus-freq" nor "opp-peak-kBps" was found */
-	dev_err(device->dev, "%pOF: Missing bus frequency properties\n", child);
+	dev_err(&device->pdev->dev, "%pOF: Missing bus frequency properties\n", child);
 	of_node_put(child);
 	return -EINVAL;
 }
@@ -1233,7 +1229,7 @@ static int adreno_parse_opp_node(struct kgsl_device *device,
 		level->voltage_level = dev_pm_opp_get_required_pstate(opp, 0);
 
 	if (level->voltage_level == U32_MAX) {
-		dev_err(device->dev, "Failed to get valid voltage level from OPP\n");
+		dev_err(&device->pdev->dev, "Failed to get valid voltage level from OPP\n");
 		return -EINVAL;
 	}
 
@@ -1999,25 +1995,27 @@ static void validate_pwrlevels(struct kgsl_device *device)
 		struct kgsl_pwrlevel *pwrlevel = &pwr->pwrlevels[i];
 
 		if (pwrlevel->bus_freq >= count) {
-			dev_err(device->dev, "Bus setting for GPU freq %d is out of bounds\n",
+			dev_err(&device->pdev->dev,
+				"Bus setting for GPU freq %d is out of bounds\n",
 				pwrlevel->gpu_freq);
 			pwrlevel->bus_freq = count - 1;
 		}
 
 		if (pwrlevel->bus_max >= count) {
-			dev_err(device->dev, "Bus max for GPU freq %d is out of bounds\n",
+			dev_err(&device->pdev->dev, "Bus max for GPU freq %d is out of bounds\n",
 				pwrlevel->gpu_freq);
 			pwrlevel->bus_max = count - 1;
 		}
 
 		if (pwrlevel->bus_min >= count) {
-			dev_err(device->dev, "Bus min for GPU freq %d is out of bounds\n",
+			dev_err(&device->pdev->dev, "Bus min for GPU freq %d is out of bounds\n",
 				pwrlevel->gpu_freq);
 			pwrlevel->bus_min = count - 1;
 		}
 
 		if (pwrlevel->bus_min > pwrlevel->bus_max) {
-			dev_err(device->dev, "Bus min is bigger than bus max for GPU freq %d\n",
+			dev_err(&device->pdev->dev,
+				"Bus min is bigger than bus max for GPU freq %d\n",
 				pwrlevel->gpu_freq);
 			pwrlevel->bus_min = pwrlevel->bus_max;
 		}
@@ -2328,7 +2326,8 @@ int adreno_device_probe(struct platform_device *pdev,
 	 * the developer knows to fix it
 	 */
 
-	if (WARN(!size, "The snapshot size was not specified in the gpucore\n"))
+	if (WARN(!size, "%s: The snapshot size was not specified in the gpucore\n",
+		dev_name(&pdev->dev)))
 		size = SZ_1M;
 
 	kgsl_device_snapshot_probe(device, size);
@@ -2792,7 +2791,8 @@ void adreno_active_count_put(struct adreno_device *adreno_dev)
 		return;
 
 	if (WARN(atomic_read(&device->active_cnt) == 0,
-			"Unbalanced get/put calls to KGSL active count\n"))
+			"%s: Unbalanced get/put calls to KGSL active count\n",
+			dev_name(device->dev)))
 		return;
 
 	if (atomic_dec_and_test(&device->active_cnt)) {

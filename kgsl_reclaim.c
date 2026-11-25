@@ -274,8 +274,8 @@ static u32 kgsl_shmem_mem_entry_migrate(struct mm_struct *mm, struct kgsl_mem_en
 	for (i = 0; i < memdesc->page_count; i++) {
 		ret = kgsl_alloc_shmem_page(memdesc, shmem_filp, &page_size, &pages[i], NULL, i);
 		if (ret <= 0) {
-			pr_err_ratelimited(
-				"kgsl: Failed to alloc shmem page process %d entry %d offset %d\n",
+			dev_err_ratelimited(entry->priv->device->dev,
+				"Failed to alloc shmem page process %d entry %d offset %d\n",
 				pid_nr(entry->priv->pid), entry->id, i);
 			goto cleanup_shmem;
 		}
@@ -284,7 +284,8 @@ static u32 kgsl_shmem_mem_entry_migrate(struct mm_struct *mm, struct kgsl_mem_en
 	/* Unmap the memdesc from the mmu */
 	ret = kgsl_mmu_unmap(memdesc->pagetable, memdesc);
 	if (ret) {
-		pr_err_ratelimited("kgsl: Failed to unmap process %d entry %d\n",
+		dev_err_ratelimited(entry->priv->device->dev,
+				"Failed to unmap process %d entry %d\n",
 				pid_nr(entry->priv->pid), entry->id);
 		kill_pid(entry->priv->pid, SIGKILL, 1);
 		goto cleanup_shmem;
@@ -339,8 +340,9 @@ static u32 kgsl_shmem_mem_entry_migrate(struct mm_struct *mm, struct kgsl_mem_en
 	/* Map the new pages to the mmu */
 	ret = kgsl_mmu_map(memdesc->pagetable, memdesc);
 	if (ret) {
-		pr_err_ratelimited("kgsl: Failed to map process %d entry %d\n",
-					pid_nr(entry->priv->pid), entry->id);
+		dev_err_ratelimited(entry->priv->device->dev,
+				"Failed to map process %d entry %d\n",
+				pid_nr(entry->priv->pid), entry->id);
 		kill_pid(entry->priv->pid, SIGKILL, 1);
 	}
 

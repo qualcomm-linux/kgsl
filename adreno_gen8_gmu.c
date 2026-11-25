@@ -511,7 +511,7 @@ int gen8_gmu_oob_set(struct kgsl_device *device,
 				100, check)) {
 		if (req == oob_perfcntr)
 			gmu->num_oob_perfcntr--;
-		WARN(1, "OOB request %s timed out\n", oob_to_str(req));
+		dev_WARN(device->dev, "OOB request %s timed out\n", oob_to_str(req));
 		ret = -ETIMEDOUT;
 		gmu_core_fault_snapshot(device, GMU_FAULT_OOB_SET);
 		trigger_reset_recovery(adreno_dev, req);
@@ -1695,7 +1695,7 @@ static int gen8_gmu_first_boot(struct adreno_device *adreno_dev)
 
 	if (adreno_dev->gmu_ab &&
 		gen8_hfi_send_get_value(adreno_dev, HFI_VALUE_GMU_AB_VOTE, 0) == 1 &&
-		!WARN_ONCE(!adreno_dev->gpucore->num_ddr_channels,
+		!dev_WARN_ONCE(device->dev, !adreno_dev->gpucore->num_ddr_channels,
 			"Number of DDR channel is not specified in gpu core")) {
 		set_bit(ADRENO_DEVICE_GMU_AB, &adreno_dev->priv);
 	} else {
@@ -2734,7 +2734,7 @@ static void gen8_gmu_pm_resume(struct adreno_device *adreno_dev)
 	struct gen8_gmu_device *gmu = to_gen8_gmu(adreno_dev);
 
 	if (WARN(!test_bit(GMU_PRIV_PM_SUSPEND, &gmu->flags),
-		"resume invoked without a suspend\n"))
+		"%s: resume invoked without a suspend\n", dev_name(device->dev)))
 		return;
 
 	adreno_put_gpu_halt(adreno_dev);

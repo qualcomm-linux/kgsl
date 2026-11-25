@@ -101,8 +101,7 @@ static void adreno_coresight_disable(struct coresight_device *csdev,
 	/* GMU takes care of DBGC interrupt mask for HWSCHED */
 	if (!adreno_dev->coresight_en_cnt) {
 		if (adreno_dev->hwsched_enabled)
-			gmu_core_set_vrb_register(device->gmu_core.vrb,
-				VRB_DBGC_FAULT_ENABLE, 0);
+			gmu_core_set_vrb_register(device, VRB_DBGC_FAULT_ENABLE, 0);
 		else
 			adreno_dev->irq_mask &= ~ADRENO_DEBUG_BUS_INT_MASK;
 	}
@@ -198,8 +197,7 @@ static int _adreno_coresight_enable(struct coresight_device *csdev,
 		/* GMU takes care of DBGC interrupt mask for HWSCHED */
 		if (adreno_dev->coresight_en_cnt == 1) {
 			if (adreno_dev->hwsched_enabled)
-				gmu_core_set_vrb_register(device->gmu_core.vrb,
-					VRB_DBGC_FAULT_ENABLE, 1);
+				gmu_core_set_vrb_register(device, VRB_DBGC_FAULT_ENABLE, 1);
 			else
 				adreno_dev->irq_mask |= ADRENO_DEBUG_BUS_INT_MASK;
 		}

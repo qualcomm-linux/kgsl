@@ -186,7 +186,7 @@ static void gen8_gmu_device_snapshot(struct kgsl_device *device,
 	 * in the crashdumper path if GX is OFF, and these are needed for debug.
 	 */
 	if (!kgsl_regmap_valid_offset(&device->regmap, regs_ptr[0]))
-		WARN_ONCE(1, "cx_misc registers are not defined in device tree");
+		dev_WARN_ONCE(device->dev, 1, "cx_misc registers are not defined in device tree");
 	else
 		kgsl_snapshot_add_section(device, KGSL_SNAPSHOT_SECTION_REGS_V2,
 			snapshot, adreno_snapshot_registers_v2, (void *)regs_ptr);

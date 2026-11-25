@@ -753,15 +753,16 @@ void gmu_core_dev_force_first_boot(struct kgsl_device *device)
 		return ops->force_first_boot(device);
 }
 
-int gmu_core_set_vrb_register(struct kgsl_memdesc *vrb, u32 index, u32 val)
+int gmu_core_set_vrb_register(struct kgsl_device *device, u32 index, u32 val)
 {
+	struct kgsl_memdesc *vrb = device->gmu_core.vrb;
 	u32 *vrb_buf;
 
 	if (WARN_ON(IS_ERR_OR_NULL(vrb)))
 		return -ENODEV;
 
 	if (WARN_ON(index >= (vrb->size >> 2))) {
-		pr_err("kgsl: Unable to set VRB register for index %u\n", index);
+		dev_err(GMU_PDEV_DEV(device), "Unable to set VRB register for index %u\n", index);
 		return -EINVAL;
 	}
 
@@ -774,15 +775,16 @@ int gmu_core_set_vrb_register(struct kgsl_memdesc *vrb, u32 index, u32 val)
 	return 0;
 }
 
-int gmu_core_get_vrb_register(struct kgsl_memdesc *vrb, u32 index, u32 *val)
+int gmu_core_get_vrb_register(struct kgsl_device *device, u32 index, u32 *val)
 {
+	struct kgsl_memdesc *vrb = device->gmu_core.vrb;
 	u32 *vrb_buf;
 
 	if (IS_ERR_OR_NULL(vrb))
 		return -ENODEV;
 
 	if (WARN_ON(index >= (vrb->size >> 2))) {
-		pr_err("kgsl: Unable to get VRB register for index %u\n", index);
+		dev_err(GMU_PDEV_DEV(device), "Unable to get VRB register for index %u\n", index);
 		return -EINVAL;
 	}
 
@@ -1366,7 +1368,7 @@ int gmu_core_hwsched_memory_init(struct kgsl_device *device)
 			return PTR_ERR(device->gmu_core.vrb);
 
 		/* Populate size of the virtual register bank */
-		ret = gmu_core_set_vrb_register(device->gmu_core.vrb, VRB_SIZE_IDX,
+		ret = gmu_core_set_vrb_register(device, VRB_SIZE_IDX,
 					device->gmu_core.vrb->size >> 2);
 		if (ret)
 			return ret;
@@ -1381,7 +1383,7 @@ int gmu_core_hwsched_memory_init(struct kgsl_device *device)
 			return PTR_ERR(device->gmu_core.trace.md);
 
 		/* Pass trace buffer address to GMU through the VRB */
-		ret = gmu_core_set_vrb_register(device->gmu_core.vrb, VRB_TRACE_BUFFER_ADDR_IDX,
+		ret = gmu_core_set_vrb_register(device, VRB_TRACE_BUFFER_ADDR_IDX,
 					device->gmu_core.trace.md->gmuaddr);
 		if (ret)
 			return ret;

@@ -1607,8 +1607,7 @@ int kgsl_pwrctrl_probe_mx_gdsc(struct kgsl_device *device, struct platform_devic
 		pwr->gmu_mx_pd = dev_pm_domain_attach_by_name(&pdev->dev, "gmu_mx");
 
 		if (IS_ERR_OR_NULL(pwr->gmu_mx_pd)) {
-			dev_err(device->dev,
-				"Failed to attach GMU mx power domain\n");
+			dev_err(&pdev->dev, "Failed to attach GMU mx power domain\n");
 			return -EINVAL;
 		}
 	}
@@ -1633,7 +1632,7 @@ static int kgsl_pwrctrl_probe_cx_gdsc(struct kgsl_device *device, struct platfor
 
 		pwr->gmu_cx_pd = dev_pm_domain_attach_by_name(&pdev->dev, "gmu_cx");
 		if (IS_ERR_OR_NULL(pwr->gmu_cx_pd)) {
-			dev_err(device->dev,
+			dev_err(&pdev->dev,
 				"Failed to attach GMU cx power domain, falling back to cx pd\n");
 			/* Fallback to cx pd voting if gmu_cx pd is unavailable */
 			pwr->gmu_cx_pd = cx_pd;

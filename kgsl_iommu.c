@@ -2206,7 +2206,8 @@ static int _remove_gpuaddr(struct kgsl_pagetable *pagetable,
 
 	entry = _find_gpuaddr(pagetable, gpuaddr);
 
-	if (WARN(!entry, "GPU address %llx doesn't exist\n", gpuaddr))
+	if (WARN(!entry, "%s: GPU address %llx doesn't exist\n",
+		dev_name(KGSL_MMU_DEVICE(pagetable->mmu)->dev), gpuaddr))
 		return -ENOMEM;
 
 	/*
@@ -2434,7 +2435,8 @@ static uint64_t kgsl_iommu_find_svm_region(struct kgsl_pagetable *pagetable,
 	uint64_t addr;
 
 	/* Avoid black holes */
-	if (WARN(end <= start, "Bad search range: 0x%llx-0x%llx", start, end))
+	if (WARN(end <= start, "%s: Bad search range: 0x%llx-0x%llx",
+		dev_name(KGSL_MMU_DEVICE(pagetable->mmu)->dev), start, end))
 		return (uint64_t) -EINVAL;
 
 	spin_lock(&pagetable->lock);
