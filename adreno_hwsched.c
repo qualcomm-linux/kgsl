@@ -2212,6 +2212,10 @@ static void adreno_hwsched_snapshot_legacy(struct adreno_device *adreno_dev, int
 	kgsl_drawobj_put(drawobj);
 }
 
+/*
+ * Returns 0 only if the soft reset recovered the GPU. A non-zero return
+ * means the caller has to do a full reset.
+ */
 static int adreno_hwsched_snapshot_and_soft_reset(struct adreno_device *adreno_dev, int fault)
 {
 	struct kgsl_drawobj *drawobj = NULL;
@@ -2348,7 +2352,9 @@ static int adreno_hwsched_snapshot_and_soft_reset(struct adreno_device *adreno_d
 		kgsl_drawobj_put(drawobj_lpac);
 	}
 done:
-	if (gpudev->soft_reset && !drawobj && !drawobj_lpac)
+	if (!gpudev->soft_reset)
+		ret = -EOPNOTSUPP;
+	else if (!drawobj && !drawobj_lpac)
 		ret = gpudev->soft_reset(adreno_dev, NULL, ctx_guilty);
 
 	memset(hwsched->ctxt_bad, 0x0, HFI_MAX_MSG_SIZE);
