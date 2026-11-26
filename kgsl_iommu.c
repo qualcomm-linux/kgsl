@@ -82,6 +82,11 @@ static void kgsl_iommu_destroy_addr_entry_cache(struct kgsl_iommu *iommu)
 	iommu->addr_entry_cache = NULL;
 }
 
+static void kgsl_iommu_virt_dev_release(struct device *dev)
+{
+	kfree(dev);
+}
+
 static struct adreno_smmu_priv *kgsl_get_prvdata(struct device *dev)
 {
 	struct kgsl_device *kgsl = dev_get_drvdata(dev);
@@ -1784,7 +1789,7 @@ static void kgsl_iommu_close(struct kgsl_mmu *mmu)
 	if (iommu->smmu_vir_cx_pd && pm_runtime_enabled(iommu->smmu_vir_cx_pd)) {
 		pm_runtime_disable(iommu->smmu_vir_cx_pd);
 		dev_pm_domain_detach(iommu->smmu_vir_cx_pd, false);
-		kfree(iommu->smmu_vir_cx_pd);
+		device_unregister(iommu->smmu_vir_cx_pd);
 		iommu->smmu_vir_cx_pd = NULL;
 	} else if (pm_runtime_enabled(&iommu->pdev->dev))
 		pm_runtime_disable(&iommu->pdev->dev);
@@ -3017,10 +3022,15 @@ int kgsl_iommu_probe_standard(struct kgsl_device *device, struct platform_device
 		goto err;
 	}
 
-	dev_set_name(virt_dev, "genpd:kgsl_cx_pd");
+	dev_set_name(virt_dev, "genpd:kgsl_cx_pd%u", device->id);
+	virt_dev->release = kgsl_iommu_virt_dev_release;
 	ret = device_register(virt_dev);
-	if (ret)
+	if (ret) {
+		/* The release function frees it */
+		put_device(virt_dev);
+		virt_dev = NULL;
 		goto err;
+	}
 
 	ret = of_parse_phandle_with_fixed_args(smmu_node, "power-domains", 1, 0, &args);
 	if (ret)
@@ -3139,7 +3149,6 @@ err:
 		if (pm_runtime_enabled(virt_dev))
 			pm_runtime_disable(virt_dev);
 		device_unregister(virt_dev);
-		kfree(virt_dev);
 	}
 
 	kgsl_iommu_destroy_addr_entry_cache(iommu);
