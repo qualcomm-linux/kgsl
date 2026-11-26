@@ -297,6 +297,11 @@ static bool adreno_check_zap_enabled(struct kgsl_device *device)
 	return present;
 }
 
+static u32 adreno_zap_pasid(struct adreno_device *adreno_dev)
+{
+	return adreno_dev->gpucore->zap_pasid ?: GPU_PASID;
+}
+
 int adreno_zap_shader_load(struct adreno_device *adreno_dev,
 		const char *name)
 {
@@ -377,14 +382,14 @@ int adreno_zap_shader_load(struct adreno_device *adreno_dev,
 		goto out;
 	}
 
-	ret = qcom_mdt_load(dev, fw, firmware_name, GPU_PASID, mem_region,
+	ret = qcom_mdt_load(dev, fw, firmware_name, adreno_zap_pasid(adreno_dev), mem_region,
 		mem_phys, mem_size, NULL);
 	if (ret) {
 		dev_err(dev, "Error %d while loading the MDT\n", ret);
 		goto out;
 	}
 
-	ret = kgsl_pas_auth_and_reset(GPU_PASID);
+	ret = kgsl_pas_auth_and_reset(adreno_zap_pasid(adreno_dev));
 
 out:
 	if (mem_region)
@@ -405,7 +410,7 @@ static void adreno_zap_shader_unload(struct adreno_device *adreno_dev)
 	int ret;
 
 	if (adreno_dev->zap_loaded) {
-		ret = kgsl_pas_shutdown(GPU_PASID);
+		ret = kgsl_pas_shutdown(adreno_zap_pasid(adreno_dev));
 		if (ret)
 			dev_err(&device->pdev->dev, "Error %d while PAS shutdown\n", ret);
 		else

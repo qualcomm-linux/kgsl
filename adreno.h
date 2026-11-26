@@ -624,6 +624,11 @@ struct adreno_gpu_core {
 	const struct kgsl_regmap_list *smmu_aperture;
 	/** @smmu_aperture_count: Number of registers in @smmu_aperture */
 	u32 smmu_aperture_count;
+	/**
+	 * @zap_pasid: Optional PAS id used to load and authenticate the zap shader.
+	 * If zero, the default GPU_PASID is used.
+	 */
+	u32 zap_pasid;
 };
 
 /**
