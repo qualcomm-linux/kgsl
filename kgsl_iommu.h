@@ -215,6 +215,11 @@ struct kgsl_iommu {
 	/** @pf_stats_lock: A R/W lock to protect pagefault statistics */
 	rwlock_t pf_stats_lock;
 	struct device *smmu_vir_cx_pd;
+	/**
+	 * @addr_entry_cache: kmem cache for the GPU address entries of the
+	 * pagetables of this IOMMU
+	 */
+	struct kmem_cache *addr_entry_cache;
 };
 
 /*

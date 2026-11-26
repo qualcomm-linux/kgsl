@@ -62,7 +62,25 @@ struct kgsl_iommu_addr_entry {
 	struct rb_node node;
 };
 
-static struct kmem_cache *addr_entry_cache;
+/* Create the kmem cache for the GPU address entries of the pagetables */
+static int kgsl_iommu_create_addr_entry_cache(struct kgsl_device *device)
+{
+	struct kgsl_iommu *iommu = KGSL_IOMMU(device);
+	char name[32];
+
+	snprintf(name, sizeof(name), "kgsl_iommu_addr_entry%u", device->id);
+	iommu->addr_entry_cache = kmem_cache_create(name,
+		sizeof(struct kgsl_iommu_addr_entry),
+		__alignof__(struct kgsl_iommu_addr_entry), 0, NULL);
+
+	return iommu->addr_entry_cache ? 0 : -ENOMEM;
+}
+
+static void kgsl_iommu_destroy_addr_entry_cache(struct kgsl_iommu *iommu)
+{
+	kmem_cache_destroy(iommu->addr_entry_cache);
+	iommu->addr_entry_cache = NULL;
+}
 
 static struct adreno_smmu_priv *kgsl_get_prvdata(struct device *dev)
 {
@@ -1771,8 +1789,7 @@ static void kgsl_iommu_close(struct kgsl_mmu *mmu)
 	} else if (pm_runtime_enabled(&iommu->pdev->dev))
 		pm_runtime_disable(&iommu->pdev->dev);
 
-	kmem_cache_destroy(addr_entry_cache);
-	addr_entry_cache = NULL;
+	kgsl_iommu_destroy_addr_entry_cache(iommu);
 }
 
 /* Program the PRR marker and enable it in the ACTLR register */
@@ -2203,7 +2220,7 @@ static int _remove_gpuaddr(struct kgsl_pagetable *pagetable,
 	}
 
 	rb_erase(&entry->node, &pagetable->rbtree);
-	kmem_cache_free(addr_entry_cache, entry);
+	kmem_cache_free(pagetable->mmu->iommu.addr_entry_cache, entry);
 	return 0;
 }
 
@@ -2212,7 +2229,7 @@ static int _insert_gpuaddr(struct kgsl_pagetable *pagetable,
 {
 	struct rb_node **node, *parent = NULL;
 	struct kgsl_iommu_addr_entry *new =
-		kmem_cache_alloc(addr_entry_cache, GFP_ATOMIC);
+		kmem_cache_alloc(pagetable->mmu->iommu.addr_entry_cache, GFP_ATOMIC);
 
 	if (new == NULL)
 		return -ENOMEM;
@@ -2235,7 +2252,7 @@ static int _insert_gpuaddr(struct kgsl_pagetable *pagetable,
 		else {
 			/* Duplicate entry */
 			WARN_RATELIMIT(1, "duplicate gpuaddr: 0x%llx\n", gpuaddr);
-			kmem_cache_free(addr_entry_cache, new);
+			kmem_cache_free(pagetable->mmu->iommu.addr_entry_cache, new);
 			return -EEXIST;
 		}
 	}
@@ -2985,13 +3002,9 @@ int kgsl_iommu_probe_standard(struct kgsl_device *device, struct platform_device
 	}
 
 	/* Create a kmem cache for the pagetable address objects */
-	if (!addr_entry_cache) {
-		addr_entry_cache = KMEM_CACHE(kgsl_iommu_addr_entry, 0);
-		if (!addr_entry_cache) {
-			ret = -ENOMEM;
-			goto err;
-		}
-	}
+	ret = kgsl_iommu_create_addr_entry_cache(device);
+	if (ret)
+		goto err;
 
 	/*
 	 * Allocate and register a virtual device, associate it with
@@ -3129,8 +3142,7 @@ err:
 		kfree(virt_dev);
 	}
 
-	kmem_cache_destroy(addr_entry_cache);
-	addr_entry_cache = NULL;
+	kgsl_iommu_destroy_addr_entry_cache(iommu);
 
 	of_node_put(smmu_node);
 	return ret;
@@ -3145,13 +3157,9 @@ int kgsl_iommu_bind(struct kgsl_device *device, struct platform_device *pdev)
 	struct device_node *node = pdev->dev.of_node;
 
 	/* Create a kmem cache for the pagetable address objects */
-	if (!addr_entry_cache) {
-		addr_entry_cache = KMEM_CACHE(kgsl_iommu_addr_entry, 0);
-		if (!addr_entry_cache) {
-			ret = -ENOMEM;
-			goto err;
-		}
-	}
+	ret = kgsl_iommu_create_addr_entry_cache(device);
+	if (ret)
+		goto err;
 
 	ret = of_property_read_u32_array(node, "reg", val, 2);
 	if (ret) {
@@ -3243,8 +3251,7 @@ err:
 	if (pm_runtime_enabled(&pdev->dev))
 		pm_runtime_disable(&pdev->dev);
 
-	kmem_cache_destroy(addr_entry_cache);
-	addr_entry_cache = NULL;
+	kgsl_iommu_destroy_addr_entry_cache(iommu);
 
 	return ret;
 }
