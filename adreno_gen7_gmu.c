@@ -958,7 +958,8 @@ void gen7_gmu_register_config(struct adreno_device *adreno_dev)
 	kgsl_regmap_multi_write(&device->regmap, gen7_core->gbif,
 		gen7_core->gbif_count);
 
-	if (adreno_is_gen7_13_0(adreno_dev) || adreno_is_gen7_9_x(adreno_dev))
+	if (adreno_is_gen7_16_0(adreno_dev) || adreno_is_gen7_13_0(adreno_dev) ||
+		adreno_is_gen7_9_x(adreno_dev))
 		kgsl_regrmw(device, GEN7_GBIF_CX_CONFIG, GENMASK(31, 29),
 				FIELD_PREP(GENMASK(31, 29), 1));
 	else if (adreno_is_gen7_14_0_family(adreno_dev))
