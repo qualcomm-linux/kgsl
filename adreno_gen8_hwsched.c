@@ -862,7 +862,7 @@ static int gen8_aqe_microcode_read(struct adreno_device *adreno_dev)
 	if (!ADRENO_FEATURE(adreno_dev, ADRENO_AQE))
 		return 0;
 
-	return adreno_get_firmware(adreno_dev, gen8_core->aqefw_name, aqe_fw);
+	return adreno_get_firmware(adreno_dev, gen8_core->aqefw_name, aqe_fw, true);
 }
 
 static int gen8_hwsched_first_boot(struct adreno_device *adreno_dev)

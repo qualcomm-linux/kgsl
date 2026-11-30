@@ -2954,6 +2954,7 @@ static const struct adreno_gen7_core adreno_gpu_core_gen7_17_0 = {
 		.highest_bank_bit = 15,
 	},
 	.sqefw_name = "gen70e00_sqe.fw",
+	.sqefw_bak_name = "gen71700_sqe.fw",
 	.gmufw_name = "gen71700_gmu.bin",
 	.zap_name = "gen70e00_zap.mbn",
 	.hwcg = gen7_0_0_hwcg_regs,

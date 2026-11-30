@@ -1909,11 +1909,11 @@ static int a5xx_microcode_read(struct adreno_device *adreno_dev)
 	struct adreno_firmware *pfp_fw = ADRENO_FW(adreno_dev, ADRENO_FW_PFP);
 	const struct adreno_a5xx_core *a5xx_core = to_a5xx_core(adreno_dev);
 
-	ret = adreno_get_firmware(adreno_dev, a5xx_core->pm4fw_name, pm4_fw);
+	ret = adreno_get_firmware(adreno_dev, a5xx_core->pm4fw_name, pm4_fw, true);
 	if (ret)
 		return ret;
 
-	ret = adreno_get_firmware(adreno_dev, a5xx_core->pfpfw_name, pfp_fw);
+	ret = adreno_get_firmware(adreno_dev, a5xx_core->pfpfw_name, pfp_fw, true);
 	if (ret)
 		return ret;
 

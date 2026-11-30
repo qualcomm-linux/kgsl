@@ -1373,8 +1373,14 @@ int gen7_microcode_read(struct adreno_device *adreno_dev)
 {
 	struct adreno_firmware *sqe_fw = ADRENO_FW(adreno_dev, ADRENO_FW_SQE);
 	const struct adreno_gen7_core *gen7_core = to_gen7_core(adreno_dev);
+	int ret;
 
-	return adreno_get_firmware(adreno_dev, gen7_core->sqefw_name, sqe_fw);
+	ret = adreno_get_firmware(adreno_dev, gen7_core->sqefw_name, sqe_fw,
+			!gen7_core->sqefw_bak_name);
+	if (ret && gen7_core->sqefw_bak_name)
+		ret = adreno_get_firmware(adreno_dev, gen7_core->sqefw_bak_name, sqe_fw, true);
+
+	return ret;
 }
 
 /* CP Interrupt bits */

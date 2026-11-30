@@ -2102,6 +2102,8 @@ int adreno_request_firmware(const struct firmware **fw,
  * @adreno_dev: An Adreno GPU device handle
  * @fwfile: Firmware file to load
  * @firmware: A &struct adreno_firmware container for the firmware.
+ * @log_error: Whether to log an error on failure (pass false when a further
+ * fallback attempt will be made for this firmware)
  *
  * Load the specified firmware file into the memdesc in &struct adreno_firmware
  * and get the size and version from the data.
@@ -2109,7 +2111,7 @@ int adreno_request_firmware(const struct firmware **fw,
  * Return: 0 on success or negative on failure
  */
 int adreno_get_firmware(struct adreno_device *adreno_dev,
-		const char *fwfile, struct adreno_firmware *firmware);
+		const char *fwfile, struct adreno_firmware *firmware, bool log_error);
 /**
  * adreno_zap_shader_load - Helper function for loading the zap shader
  * adreno_dev: A handle to an Adreno GPU device

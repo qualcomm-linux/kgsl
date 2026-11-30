@@ -251,7 +251,7 @@ out:
 }
 
 int adreno_get_firmware(struct adreno_device *adreno_dev,
-		const char *fwfile, struct adreno_firmware *firmware)
+		const char *fwfile, struct adreno_firmware *firmware, bool log_error)
 {
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 	const struct firmware *fw = NULL;
@@ -260,7 +260,7 @@ int adreno_get_firmware(struct adreno_device *adreno_dev,
 	if (!IS_ERR_OR_NULL(firmware->memdesc))
 		return 0;
 
-	ret = adreno_request_firmware(&fw, fwfile, &device->pdev->dev, true);
+	ret = adreno_request_firmware(&fw, fwfile, &device->pdev->dev, log_error);
 
 	if (ret)
 		return ret;

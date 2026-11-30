@@ -2590,7 +2590,7 @@ int gen8_microcode_read(struct adreno_device *adreno_dev)
 	struct adreno_firmware *sqe_fw = ADRENO_FW(adreno_dev, ADRENO_FW_SQE);
 	const struct adreno_gen8_core *gen8_core = to_gen8_core(adreno_dev);
 
-	return adreno_get_firmware(adreno_dev, gen8_core->sqefw_name, sqe_fw);
+	return adreno_get_firmware(adreno_dev, gen8_core->sqefw_name, sqe_fw, true);
 }
 
 static void gen8_get_cp_hwfault_status(struct adreno_device *adreno_dev, u32 status)

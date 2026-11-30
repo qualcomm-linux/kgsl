@@ -1338,7 +1338,7 @@ int a6xx_microcode_read(struct adreno_device *adreno_dev)
 	struct adreno_firmware *sqe_fw = ADRENO_FW(adreno_dev, ADRENO_FW_SQE);
 	const struct adreno_a6xx_core *a6xx_core = to_a6xx_core(adreno_dev);
 
-	return adreno_get_firmware(adreno_dev, a6xx_core->sqefw_name, sqe_fw);
+	return adreno_get_firmware(adreno_dev, a6xx_core->sqefw_name, sqe_fw, true);
 }
 
 static int64_t a6xx_read_throttling_counters(struct adreno_device *adreno_dev)
