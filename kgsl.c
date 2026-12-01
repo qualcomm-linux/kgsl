@@ -5353,6 +5353,15 @@ static int _register_device(struct kgsl_device *device)
 	return 0;
 }
 
+/*
+ * Name an interrupt after the device that requests it, followed by its DT
+ * name, so that the interrupts of the GPUs can be told apart.
+ */
+static const char *kgsl_irq_name(struct device *dev, const char *name)
+{
+	return devm_kasprintf(dev, GFP_KERNEL, "%s:%s", dev_name(dev), name);
+}
+
 int kgsl_request_irq(struct platform_device *pdev, const char *name,
 		const char *alt_name, int index, irq_handler_t handler, void *data)
 {
@@ -5387,6 +5396,10 @@ int kgsl_request_irq(struct platform_device *pdev, const char *name,
 		return num;
 	}
 
+	irq_name = kgsl_irq_name(&pdev->dev, irq_name);
+	if (!irq_name)
+		return -ENOMEM;
+
 	ret = devm_request_irq(&pdev->dev, num, handler, IRQF_TRIGGER_HIGH,
 		irq_name, data);
 
@@ -5404,12 +5417,17 @@ int kgsl_request_irq_optional(struct platform_device *pdev, const  char *name,
 		irq_handler_t handler, void *data)
 {
 	int ret, num = platform_get_irq_byname_optional(pdev, name);
+	const char *irq_name;
 
 	if (num < 0)
 		return num;
 
+	irq_name = kgsl_irq_name(&pdev->dev, name);
+	if (!irq_name)
+		return -ENOMEM;
+
 	ret = devm_request_irq(&pdev->dev, num, handler, IRQF_TRIGGER_HIGH,
-		name, data);
+		irq_name, data);
 
 	if (ret) {
 		dev_err(&pdev->dev, "Unable to get interrupt %s: %d\n",
