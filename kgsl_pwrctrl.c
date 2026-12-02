@@ -2085,7 +2085,7 @@ kgsl_thermal_of_cooling_device_register(struct device_node *np,
 static int register_thermal_cooling_device(struct kgsl_device *device, struct device_node *np)
 {
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
-	const char *name = "kgsl";
+	char name[THERMAL_NAME_LENGTH];
 	int ret;
 
 	ret = dev_pm_qos_add_request(&device->pdev->dev, &pwr->pmqos_max_freq,
@@ -2093,7 +2093,8 @@ static int register_thermal_cooling_device(struct kgsl_device *device, struct de
 	if (ret)
 		goto err;
 
-	pwr->cooling_dev = kgsl_thermal_of_cooling_device_register(np, name, device,
+	pwr->cooling_dev = kgsl_thermal_of_cooling_device_register(np,
+			kgsl_per_device_name(name, sizeof(name), "kgsl", device->id), device,
 			&kgsl_cooling_ops);
 	if (IS_ERR(pwr->cooling_dev)) {
 		dev_pm_qos_remove_request(&pwr->pmqos_max_freq);
