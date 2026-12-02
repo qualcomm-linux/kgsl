@@ -1598,13 +1598,13 @@ adreno_get_gpu_model_node(struct platform_device *pdev)
 
 const char *adreno_get_gpu_model(struct kgsl_device *device)
 {
+	struct adreno_device *adreno_dev = ADRENO_DEVICE(device);
 	struct device_node *node;
-	static char gpu_model[32];
 	const char *model;
 	int ret;
 
-	if (strlen(gpu_model))
-		return gpu_model;
+	if (strlen(adreno_dev->gpu_model))
+		return adreno_dev->gpu_model;
 
 	node = adreno_get_gpu_model_node(device->pdev);
 	if (!node)
@@ -1620,46 +1620,48 @@ const char *adreno_get_gpu_model(struct kgsl_device *device)
 	if (model)
 		goto done;
 
-	model = ADRENO_DEVICE(device)->gpucore->gpu_model;
+	model = adreno_dev->gpucore->gpu_model;
 	if (model)
 		goto done;
 
-	scnprintf(gpu_model, sizeof(gpu_model), "Adreno%u%u%uv%u",
-		(u32)ADRENO_CHIPID_CORE(ADRENO_DEVICE(device)->chipid),
-		(u32)ADRENO_CHIPID_MAJOR(ADRENO_DEVICE(device)->chipid),
-		(u32)ADRENO_CHIPID_MINOR(ADRENO_DEVICE(device)->chipid),
-		(u32)ADRENO_CHIPID_PATCH(ADRENO_DEVICE(device)->chipid) + 1);
+	scnprintf(adreno_dev->gpu_model, sizeof(adreno_dev->gpu_model),
+		"Adreno%u%u%uv%u",
+		(u32)ADRENO_CHIPID_CORE(adreno_dev->chipid),
+		(u32)ADRENO_CHIPID_MAJOR(adreno_dev->chipid),
+		(u32)ADRENO_CHIPID_MINOR(adreno_dev->chipid),
+		(u32)ADRENO_CHIPID_PATCH(adreno_dev->chipid) + 1);
 
-	return gpu_model;
+	return adreno_dev->gpu_model;
 
 done:
-	strscpy(gpu_model, model, sizeof(gpu_model));
-	return gpu_model;
+	strscpy(adreno_dev->gpu_model, model, sizeof(adreno_dev->gpu_model));
+	return adreno_dev->gpu_model;
 }
 
 static u32 adreno_get_vk_device_id(struct kgsl_device *device)
 {
+	struct adreno_device *adreno_dev = ADRENO_DEVICE(device);
 	struct device_node *node;
-	static u32 device_id;
 	u32 vk_id;
 	int ret;
 
-	if (device_id)
-		return device_id;
+	if (adreno_dev->vk_device_id)
+		return adreno_dev->vk_device_id;
 
 	node = adreno_get_gpu_model_node(device->pdev);
 	if (!node)
 		node = of_node_get(device->pdev->dev.of_node);
 
-	ret = of_property_read_u32(node, "qcom,vk-device-id", &device_id);
+	ret = of_property_read_u32(node, "qcom,vk-device-id",
+		&adreno_dev->vk_device_id);
 	of_node_put(node);
 	if (!ret)
-		return device_id;
+		return adreno_dev->vk_device_id;
 
 	vk_id = socinfo_get_partinfo_vulkan_id(SOCINFO_PART_GPU);
-	device_id = vk_id ? vk_id : ADRENO_DEVICE(device)->chipid;
+	adreno_dev->vk_device_id = vk_id ? vk_id : adreno_dev->chipid;
 
-	return device_id;
+	return adreno_dev->vk_device_id;
 }
 
 #if IS_ENABLED(CONFIG_QCOM_LLCC)

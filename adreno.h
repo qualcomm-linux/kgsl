@@ -942,6 +942,10 @@ struct adreno_device {
 	u32 viz_flush_draw_count;
 	/** @viz_flush_prim_count: Prim count to flush visibility stream **/
 	u32 viz_flush_prim_count;
+	/** @gpu_model: model name of this GPU */
+	char gpu_model[32];
+	/** @vk_device_id: Vulkan device ID of this GPU */
+	u32 vk_device_id;
 };
 
 /* Time to wait for suspend recovery gate to complete */
