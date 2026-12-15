@@ -629,6 +629,11 @@ struct adreno_gpu_core {
 	 * If zero, the default GPU_PASID is used.
 	 */
 	u32 zap_pasid;
+	/**
+	 * @gx_rail_id: Optional cmd-db id of the Gx rail. If NULL, the
+	 * default "gfx.lvl" is used.
+	 */
+	const char *gx_rail_id;
 };
 
 /**
@@ -1325,6 +1330,15 @@ void adreno_active_count_put(struct adreno_device *adreno_dev);
  * Return: 0 on success, or an error code on failure.
  */
 int adreno_populate_ctxt_record_size(struct adreno_device *adreno_dev);
+
+/*
+ * Return the cmd-db id of this GPU's Gx rail. Cores that do not set one
+ * use the default "gfx.lvl".
+ */
+static inline const char *adreno_gx_rail_id(struct adreno_device *adreno_dev)
+{
+	return adreno_dev->gpucore->gx_rail_id ?: "gfx.lvl";
+}
 
 #define ADRENO_TARGET(_name, _id) \
 static inline int adreno_is_##_name(struct adreno_device *adreno_dev) \

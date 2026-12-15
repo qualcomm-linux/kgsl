@@ -123,7 +123,7 @@ static int build_dcvs_table(struct adreno_device *adreno_dev)
 	struct rpmh_arc_vals gx_arc, cx_arc, mx_arc;
 	int ret;
 
-	ret = adreno_rpmh_arc_cmds(&gx_arc, "gfx.lvl");
+	ret = adreno_rpmh_arc_cmds(&gx_arc, adreno_gx_rail_id(adreno_dev));
 	if (ret)
 		return ret;
 

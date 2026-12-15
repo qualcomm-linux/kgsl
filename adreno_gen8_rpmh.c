@@ -263,7 +263,7 @@ static int build_dcvs_table(struct adreno_device *adreno_dev)
 	const struct adreno_gen8_core *gen8_core = to_gen8_core(adreno_dev);
 	int ret;
 
-	ret = adreno_rpmh_arc_cmds(&gx_arc, "gfx.lvl");
+	ret = adreno_rpmh_arc_cmds(&gx_arc, adreno_gx_rail_id(adreno_dev));
 	if (ret)
 		return ret;
 

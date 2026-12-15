@@ -3008,6 +3008,7 @@ static const struct adreno_gen7_core adreno_gpu_core_gen7_16_0 = {
 		.highest_bank_bit = 16,
 		.chipid = 0x43030e01,
 		.zap_pasid = 62,
+		.gx_rail_id = "gfx1.lvl",
 	},
 	.sqefw_name = "gen71600_sqe.fw",
 	.gmufw_name = "gen71600_gmu.bin",
