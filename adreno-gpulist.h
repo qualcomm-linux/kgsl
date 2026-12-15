@@ -3009,6 +3009,8 @@ static const struct adreno_gen7_core adreno_gpu_core_gen7_16_0 = {
 		.chipid = 0x43030e01,
 		.zap_pasid = 62,
 		.gx_rail_id = "gfx1.lvl",
+		.smmu_aperture = gen7_13_0_smmu_aperture_regs,
+		.smmu_aperture_count = ARRAY_SIZE(gen7_13_0_smmu_aperture_regs),
 	},
 	.sqefw_name = "gen71600_sqe.fw",
 	.gmufw_name = "gen71600_gmu.bin",
