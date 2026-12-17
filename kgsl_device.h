@@ -317,6 +317,11 @@ struct kgsl_device {
 	wait_queue_head_t active_cnt_wq;
 	struct platform_device *pdev;
 	struct dentry *d_debugfs;
+	/**
+	 * @proc_debugfs: The proc directory of the device in debugfs, with a
+	 * directory for each process that uses the device
+	 */
+	struct dentry *proc_debugfs;
 	struct idr context_idr;
 	rwlock_t context_lock;
 
