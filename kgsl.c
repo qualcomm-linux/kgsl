@@ -5491,10 +5491,6 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
 
 	sched_set_fifo(device->events_worker->task);
 
-	status = kgsl_reclaim_init();
-	if (status)
-		goto error_pwrctrl_close;
-
 	device->wq = alloc_workqueue("kgsl-workqueue%u",
 		WQ_UNBOUND | WQ_MEM_RECLAIM | WQ_SYSFS, 0, device->id);
 	if (!device->wq) {
@@ -5721,6 +5717,10 @@ int __init kgsl_core_init(void)
 	kgsl_events_init();
 
 	result = kgsl_drawobjs_cache_init();
+	if (result)
+		goto err;
+
+	result = kgsl_reclaim_init();
 	if (result)
 		goto err;
 
