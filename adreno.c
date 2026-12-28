@@ -1575,7 +1575,7 @@ adreno_get_gpu_model_node(struct platform_device *pdev)
 	if (fuse_model < 0)
 		return NULL;
 
-	node = of_find_node_by_name(pdev->dev.of_node, "qcom,gpu-models");
+	node = of_get_child_by_name(pdev->dev.of_node, "qcom,gpu-models");
 	if (node == NULL)
 		return NULL;
 
