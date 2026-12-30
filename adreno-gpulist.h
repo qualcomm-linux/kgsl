@@ -4588,6 +4588,30 @@ static const struct adreno_a6xx_core adreno_gpu_core_a623 = {
 	.ctxt_record_size = 2496 * 1024,
 };
 
+static const struct hfi_clx_table_v2_cmd gen8_10_0_clx_table = {
+	.version = (2 << 16) | 1,
+	.domain = {
+		/* GFX domain */
+		{
+			.data0 = CLX_DATA(60, 11, 0, 1),
+			.clxt = 0,
+			.clxh = 0,
+			.urgmode = 1,
+			.lkgen = 0,
+			.currbudget = 100,
+		},
+		/* MxG domain */
+		{
+			.data0 = CLX_DATA(60, 3, 1, 1),
+			.clxt = 0,
+			.clxh = 0,
+			.urgmode = 1,
+			.lkgen = 0,
+			.currbudget = 100,
+		},
+	},
+};
+
 extern const struct gen8_snapshot_block_list gen8_10_0_snapshot_block_list;
 
 static const struct adreno_gen8_core adreno_gpu_core_gen8_10_0 = {
@@ -4597,7 +4621,7 @@ static const struct adreno_gen8_core adreno_gpu_core_gen8_10_0 = {
 		.features = ADRENO_APRIV | ADRENO_IOCOHERENT | ADRENO_BCL | ADRENO_ACD
 			| ADRENO_IFPC | ADRENO_CONTENT_PROTECTION | ADRENO_PREEMPTION,
 		.features_standard = ADRENO_APRIV | ADRENO_IOCOHERENT | ADRENO_PREEMPTION |
-			ADRENO_CONTENT_PROTECTION | ADRENO_SOFTFUSE | ADRENO_ACD,
+			ADRENO_CONTENT_PROTECTION | ADRENO_SOFTFUSE | ADRENO_ACD | ADRENO_CLX,
 		.compatible = "qcom,adreno-gpu-gen8-10-0",
 		.gpudev = &adreno_gen8_hwsched_gpudev.base,
 		.perfcounters = &adreno_gen8_perfcounters,
@@ -4638,6 +4662,7 @@ static const struct adreno_gen8_core adreno_gpu_core_gen8_10_0 = {
 	.bcl_data = 1,
 	.gen8_snapshot_block_list = &gen8_10_0_snapshot_block_list,
 	.preempt_level = 1,
+	.clx_tbl = &gen8_10_0_clx_table,
 };
 
 static const struct hfi_clx_table_v2_cmd gen8_11_0_clx_table = {
