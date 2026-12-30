@@ -7,6 +7,7 @@
 #define __ADRENO_H
 
 #include <linux/firmware.h>
+#include <linux/input.h>
 #include <linux/iopoll.h>
 #include <linux/of.h>
 #include <linux/soc/qcom/llcc-qcom.h>
@@ -678,6 +679,8 @@ struct adreno_fault_proc {
  * @pwron_fixup: Command buffer to run a post-power collapse shader workaround
  * @pwron_fixup_dwords: Number of dwords in the command buffer
  * @input_work: Work struct for turning on the GPU after a touch event
+ * @input_handler: Input handler for touch wakeup
+ * @input_name: Name of the input handler
  * @busy_data: Struct holding GPU VBIF busy stats
  * @ram_cycles_lo: Number of DDR clock cycles for the monitor session (Only
  * DDR channel 0 read cycles in case of GBIF)
@@ -740,6 +743,8 @@ struct adreno_device {
 	struct kgsl_memdesc *pwron_fixup;
 	unsigned int pwron_fixup_dwords;
 	struct work_struct input_work;
+	struct input_handler input_handler;
+	char input_name[16];
 	struct adreno_busy_data busy_data;
 	unsigned int ram_cycles_lo;
 	unsigned int ram_cycles_lo_ch1_read;
@@ -2083,6 +2088,7 @@ static inline u32 adreno_get_level(struct kgsl_context *context)
 
 /**
  * adreno_request_firmware - Helper function for requesting firmware
+ * @adreno_dev: Adreno device whose lockless workqueue runs the request
  * @fw: Pointer to firmware image
  * @name: Name of firmware file
  * @device: Device for which firmware is being loaded
@@ -2094,7 +2100,7 @@ static inline u32 adreno_get_level(struct kgsl_context *context)
  *
  * Return: 0 on success or negative on failure
  */
-int adreno_request_firmware(const struct firmware **fw,
+int adreno_request_firmware(struct adreno_device *adreno_dev, const struct firmware **fw,
 		const char *name, struct device *device, bool log_error);
 
 /**

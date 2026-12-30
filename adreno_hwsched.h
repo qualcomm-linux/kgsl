@@ -114,6 +114,18 @@ struct adreno_dcvs_tunable {
 };
 
 /**
+ * struct dq_info - Dispatch queue info per RB level
+ * @max_dq: Maximum number of dispatch queues per RB level
+ * @base_dq_id: Base dqid for level
+ * @offset: Next dqid to use for roundrobin context assignment
+ */
+struct dq_info {
+	u32 max_dq;
+	u32 base_dq_id;
+	u32 offset;
+};
+
+/**
  * struct adreno_hwsched - Container for the hardware scheduler
  */
 struct adreno_hwsched {
@@ -137,18 +149,32 @@ struct adreno_hwsched {
 	const struct adreno_hwsched_ops *hwsched_ops;
 	/** @ctxt_bad: Container for the context bad hfi packet */
 	void *ctxt_bad;
+	/** @submit_cmdbuf: Buffer to build the HFI submit command in */
+	void *submit_cmdbuf;
 	/** @idle_gate: Gate to wait on for hwscheduler to idle */
 	struct completion idle_gate;
 	/** @big_cmdobj = Points to the big IB that is inflight */
 	struct kgsl_drawobj_cmd *big_cmdobj;
 	/** @recurring_cmdobj: Recurring commmand object sent to GMU */
 	struct kgsl_drawobj_cmd *recurring_cmdobj;
+	/** @recurring_active: The recurring command object holds an active count */
+	bool recurring_active;
+	/** @global_ctxt_ts: Last timestamp used on the global context */
+	u32 global_ctxt_ts;
+	/** @ack_unprocessed: Number of acks found only after the wait timed out */
+	u32 ack_unprocessed;
+	/** @ack_processed: Number of acks received in time after the first unprocessed one */
+	u32 ack_processed;
 	/** @lsr_timer: Timer struct to schedule lsr work */
 	struct timer_list lsr_timer;
 	/** @lsr_check_ws: Lsr work to update power stats */
 	struct work_struct lsr_check_ws;
 	/** @hw_fence: Container for the hw fences instance */
 	struct kmem_cache *hw_fence_cache;
+	/** @jobs_cache: Per-device kmem_cache for dispatch jobs */
+	struct kmem_cache *jobs_cache;
+	/** @obj_cache: Per-device kmem_cache for command list objects */
+	struct kmem_cache *obj_cache;
 	/**
 	 * @submission_seqnum: Sequence number for sending submissions to GMU context queues or
 	 * dispatch queues

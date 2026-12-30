@@ -1607,8 +1607,7 @@ int kgsl_pwrctrl_probe_mx_gdsc(struct kgsl_device *device, struct platform_devic
 		pwr->gmu_mx_pd = dev_pm_domain_attach_by_name(&pdev->dev, "gmu_mx");
 
 		if (IS_ERR_OR_NULL(pwr->gmu_mx_pd)) {
-			dev_err(device->dev,
-				"Failed to attach GMU mx power domain\n");
+			dev_err(&pdev->dev, "Failed to attach GMU mx power domain\n");
 			return -EINVAL;
 		}
 	}
@@ -1633,7 +1632,7 @@ static int kgsl_pwrctrl_probe_cx_gdsc(struct kgsl_device *device, struct platfor
 
 		pwr->gmu_cx_pd = dev_pm_domain_attach_by_name(&pdev->dev, "gmu_cx");
 		if (IS_ERR_OR_NULL(pwr->gmu_cx_pd)) {
-			dev_err(device->dev,
+			dev_err(&pdev->dev,
 				"Failed to attach GMU cx power domain, falling back to cx pd\n");
 			/* Fallback to cx pd voting if gmu_cx pd is unavailable */
 			pwr->gmu_cx_pd = cx_pd;
@@ -2086,7 +2085,7 @@ kgsl_thermal_of_cooling_device_register(struct device_node *np,
 static int register_thermal_cooling_device(struct kgsl_device *device, struct device_node *np)
 {
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
-	const char *name = "kgsl";
+	char name[THERMAL_NAME_LENGTH];
 	int ret;
 
 	ret = dev_pm_qos_add_request(&device->pdev->dev, &pwr->pmqos_max_freq,
@@ -2094,7 +2093,8 @@ static int register_thermal_cooling_device(struct kgsl_device *device, struct de
 	if (ret)
 		goto err;
 
-	pwr->cooling_dev = kgsl_thermal_of_cooling_device_register(np, name, device,
+	pwr->cooling_dev = kgsl_thermal_of_cooling_device_register(np,
+			kgsl_per_device_name(name, sizeof(name), "kgsl", device->id), device,
 			&kgsl_cooling_ops);
 	if (IS_ERR(pwr->cooling_dev)) {
 		dev_pm_qos_remove_request(&pwr->pmqos_max_freq);
@@ -2111,9 +2111,10 @@ err:
 
 int kgsl_pwrctrl_init(struct kgsl_device *device)
 {
+	char name[TASK_COMM_LEN];
 	int i, result, freq;
 	struct platform_device *pdev = device->pdev;
-	struct platform_device *gmu_wrapper_pdev = get_gmu_wrapper_pdev();
+	struct platform_device *gmu_wrapper_pdev = get_gmu_wrapper_pdev(pdev->dev.of_node);
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
 
 	result = _get_clocks(device);
@@ -2231,7 +2232,8 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 		dev_err(device->dev, "Unable to register notifier call for PMQOS updates: %d\n",
 				result);
 
-	pwr->cooling_worker = kgsl_kthread_run_worker(0, "kgsl_cooling_worker");
+	pwr->cooling_worker = kgsl_kthread_run_worker(0, "%s",
+		kgsl_per_device_name(name, TASK_COMM_LEN, "kgsl_cooling_worker", device->id));
 	if (IS_ERR(pwr->cooling_worker)) {
 		result = PTR_ERR(pwr->cooling_worker);
 		dev_err(device->dev, "Failed to create cooling worker: %d\n", result);
@@ -2357,7 +2359,7 @@ void kgsl_idle_check(struct work_struct *work)
 				 */
 				kgsl_pwrctrl_request_state(device,
 					requested_state);
-				kgsl_schedule_work(&device->idle_check_ws);
+				kgsl_device_schedule_work(device, &device->idle_check_ws);
 			}
 		}
 done:
@@ -2379,7 +2381,7 @@ void kgsl_timer(struct timer_list *t)
 	if (device->requested_state != KGSL_STATE_SUSPEND) {
 		kgsl_pwrctrl_request_state(device, KGSL_STATE_SLUMBER);
 		/* Have work run in a non-interrupt context. */
-		kgsl_schedule_work(&device->idle_check_ws);
+		kgsl_device_schedule_work(device, &device->idle_check_ws);
 	}
 }
 

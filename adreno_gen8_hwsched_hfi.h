@@ -121,6 +121,10 @@ struct gen8_hwsched_hfi {
 	struct list_head detached_hw_fence_list;
 	/** @defer_hw_fence_work: The work structure to send deferred hardware fences to GMU */
 	struct kthread_work defer_hw_fence_work;
+	/** @hw_fence_ack: Pending command to wait for hardware fence ack from GMU */
+	struct pending_cmd hw_fence_ack;
+	/** @therm_cmd: The thermal table HFI command */
+	struct hfi_thermaltable_cmd therm_cmd;
 };
 
 struct kgsl_drawobj_cmd;

@@ -62,7 +62,30 @@ struct kgsl_iommu_addr_entry {
 	struct rb_node node;
 };
 
-static struct kmem_cache *addr_entry_cache;
+/* Create the kmem cache for the GPU address entries of the pagetables */
+static int kgsl_iommu_create_addr_entry_cache(struct kgsl_device *device)
+{
+	struct kgsl_iommu *iommu = KGSL_IOMMU(device);
+	char name[32];
+
+	snprintf(name, sizeof(name), "kgsl_iommu_addr_entry%u", device->id);
+	iommu->addr_entry_cache = kmem_cache_create(name,
+		sizeof(struct kgsl_iommu_addr_entry),
+		__alignof__(struct kgsl_iommu_addr_entry), 0, NULL);
+
+	return iommu->addr_entry_cache ? 0 : -ENOMEM;
+}
+
+static void kgsl_iommu_destroy_addr_entry_cache(struct kgsl_iommu *iommu)
+{
+	kmem_cache_destroy(iommu->addr_entry_cache);
+	iommu->addr_entry_cache = NULL;
+}
+
+static void kgsl_iommu_virt_dev_release(struct device *dev)
+{
+	kfree(dev);
+}
 
 static struct adreno_smmu_priv *kgsl_get_prvdata(struct device *dev)
 {
@@ -1694,7 +1717,7 @@ static struct kgsl_pagetable *kgsl_iommu_getpagetable(struct kgsl_mmu *mmu,
 	struct kgsl_pagetable *pt;
 
 	/* If we already know the pagetable, return it */
-	pt = kgsl_get_pagetable(name);
+	pt = kgsl_get_pagetable(mmu, name);
 	if (pt)
 		return pt;
 
@@ -1766,13 +1789,12 @@ static void kgsl_iommu_close(struct kgsl_mmu *mmu)
 	if (iommu->smmu_vir_cx_pd && pm_runtime_enabled(iommu->smmu_vir_cx_pd)) {
 		pm_runtime_disable(iommu->smmu_vir_cx_pd);
 		dev_pm_domain_detach(iommu->smmu_vir_cx_pd, false);
-		kfree(iommu->smmu_vir_cx_pd);
+		device_unregister(iommu->smmu_vir_cx_pd);
 		iommu->smmu_vir_cx_pd = NULL;
 	} else if (pm_runtime_enabled(&iommu->pdev->dev))
 		pm_runtime_disable(&iommu->pdev->dev);
 
-	kmem_cache_destroy(addr_entry_cache);
-	addr_entry_cache = NULL;
+	kgsl_iommu_destroy_addr_entry_cache(iommu);
 }
 
 /* Program the PRR marker and enable it in the ACTLR register */
@@ -2184,7 +2206,8 @@ static int _remove_gpuaddr(struct kgsl_pagetable *pagetable,
 
 	entry = _find_gpuaddr(pagetable, gpuaddr);
 
-	if (WARN(!entry, "GPU address %llx doesn't exist\n", gpuaddr))
+	if (WARN(!entry, "%s: GPU address %llx doesn't exist\n",
+		dev_name(KGSL_MMU_DEVICE(pagetable->mmu)->dev), gpuaddr))
 		return -ENOMEM;
 
 	/*
@@ -2203,7 +2226,7 @@ static int _remove_gpuaddr(struct kgsl_pagetable *pagetable,
 	}
 
 	rb_erase(&entry->node, &pagetable->rbtree);
-	kmem_cache_free(addr_entry_cache, entry);
+	kmem_cache_free(pagetable->mmu->iommu.addr_entry_cache, entry);
 	return 0;
 }
 
@@ -2212,7 +2235,7 @@ static int _insert_gpuaddr(struct kgsl_pagetable *pagetable,
 {
 	struct rb_node **node, *parent = NULL;
 	struct kgsl_iommu_addr_entry *new =
-		kmem_cache_alloc(addr_entry_cache, GFP_ATOMIC);
+		kmem_cache_alloc(pagetable->mmu->iommu.addr_entry_cache, GFP_ATOMIC);
 
 	if (new == NULL)
 		return -ENOMEM;
@@ -2235,7 +2258,7 @@ static int _insert_gpuaddr(struct kgsl_pagetable *pagetable,
 		else {
 			/* Duplicate entry */
 			WARN_RATELIMIT(1, "duplicate gpuaddr: 0x%llx\n", gpuaddr);
-			kmem_cache_free(addr_entry_cache, new);
+			kmem_cache_free(pagetable->mmu->iommu.addr_entry_cache, new);
 			return -EEXIST;
 		}
 	}
@@ -2412,7 +2435,8 @@ static uint64_t kgsl_iommu_find_svm_region(struct kgsl_pagetable *pagetable,
 	uint64_t addr;
 
 	/* Avoid black holes */
-	if (WARN(end <= start, "Bad search range: 0x%llx-0x%llx", start, end))
+	if (WARN(end <= start, "%s: Bad search range: 0x%llx-0x%llx",
+		dev_name(KGSL_MMU_DEVICE(pagetable->mmu)->dev), start, end))
 		return (uint64_t) -EINVAL;
 
 	spin_lock(&pagetable->lock);
@@ -2530,9 +2554,9 @@ static int kgsl_iommu_get_gpuaddr(struct kgsl_pagetable *pagetable,
 	}
 
 	ret = get_gpuaddr(pagetable, memdesc, start, end, size, align);
-	/* if OOM, retry once after flushing lockless_workqueue */
+	/* if OOM, retry once after flushing the lockless workqueue */
 	if (ret == -ENOMEM) {
-		flush_workqueue(kgsl_driver.lockless_workqueue);
+		flush_workqueue(KGSL_MMU_DEVICE(pagetable->mmu)->lockless_wq);
 		ret = get_gpuaddr(pagetable, memdesc, start, end, size, align);
 	}
 
@@ -2985,13 +3009,9 @@ int kgsl_iommu_probe_standard(struct kgsl_device *device, struct platform_device
 	}
 
 	/* Create a kmem cache for the pagetable address objects */
-	if (!addr_entry_cache) {
-		addr_entry_cache = KMEM_CACHE(kgsl_iommu_addr_entry, 0);
-		if (!addr_entry_cache) {
-			ret = -ENOMEM;
-			goto err;
-		}
-	}
+	ret = kgsl_iommu_create_addr_entry_cache(device);
+	if (ret)
+		goto err;
 
 	/*
 	 * Allocate and register a virtual device, associate it with
@@ -3004,10 +3024,15 @@ int kgsl_iommu_probe_standard(struct kgsl_device *device, struct platform_device
 		goto err;
 	}
 
-	dev_set_name(virt_dev, "genpd:kgsl_cx_pd");
+	dev_set_name(virt_dev, "genpd:kgsl_cx_pd%u", device->id);
+	virt_dev->release = kgsl_iommu_virt_dev_release;
 	ret = device_register(virt_dev);
-	if (ret)
+	if (ret) {
+		/* The release function frees it */
+		put_device(virt_dev);
+		virt_dev = NULL;
 		goto err;
+	}
 
 	ret = of_parse_phandle_with_fixed_args(smmu_node, "power-domains", 1, 0, &args);
 	if (ret)
@@ -3126,11 +3151,9 @@ err:
 		if (pm_runtime_enabled(virt_dev))
 			pm_runtime_disable(virt_dev);
 		device_unregister(virt_dev);
-		kfree(virt_dev);
 	}
 
-	kmem_cache_destroy(addr_entry_cache);
-	addr_entry_cache = NULL;
+	kgsl_iommu_destroy_addr_entry_cache(iommu);
 
 	of_node_put(smmu_node);
 	return ret;
@@ -3145,13 +3168,9 @@ int kgsl_iommu_bind(struct kgsl_device *device, struct platform_device *pdev)
 	struct device_node *node = pdev->dev.of_node;
 
 	/* Create a kmem cache for the pagetable address objects */
-	if (!addr_entry_cache) {
-		addr_entry_cache = KMEM_CACHE(kgsl_iommu_addr_entry, 0);
-		if (!addr_entry_cache) {
-			ret = -ENOMEM;
-			goto err;
-		}
-	}
+	ret = kgsl_iommu_create_addr_entry_cache(device);
+	if (ret)
+		goto err;
 
 	ret = of_property_read_u32_array(node, "reg", val, 2);
 	if (ret) {
@@ -3243,8 +3262,7 @@ err:
 	if (pm_runtime_enabled(&pdev->dev))
 		pm_runtime_disable(&pdev->dev);
 
-	kmem_cache_destroy(addr_entry_cache);
-	addr_entry_cache = NULL;
+	kgsl_iommu_destroy_addr_entry_cache(iommu);
 
 	return ret;
 }

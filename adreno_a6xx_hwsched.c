@@ -403,7 +403,7 @@ static void hwsched_idle_timer(struct timer_list *t)
 	struct kgsl_device *device = container_of(t, struct kgsl_device,
 					idle_timer);
 
-	kgsl_schedule_work(&device->idle_check_ws);
+	kgsl_device_schedule_work(device, &device->idle_check_ws);
 }
 
 static int a6xx_hwsched_gmu_init(struct adreno_device *adreno_dev)
@@ -901,7 +901,7 @@ static void a6xx_hwsched_pm_resume(struct adreno_device *adreno_dev)
 	struct a6xx_gmu_device *gmu = to_a6xx_gmu(adreno_dev);
 
 	if (WARN(!test_bit(GMU_PRIV_PM_SUSPEND, &gmu->flags),
-		"resume invoked without a suspend\n"))
+		"%s: resume invoked without a suspend\n", dev_name(KGSL_DEVICE(adreno_dev)->dev)))
 		return;
 
 	adreno_put_gpu_halt(adreno_dev);

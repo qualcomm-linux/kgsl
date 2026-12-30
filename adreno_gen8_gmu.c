@@ -25,7 +25,7 @@
 #include "kgsl_gmu_core.h"
 #include "kgsl_util.h"
 
-static struct gmu_vma_entry gen8_gmu_vma[] = {
+static const struct gmu_vma_entry gen8_gmu_vma[] = {
 	[GMU_ITCM] = {
 			.start = 0x00000000,
 			.size = SZ_16K,
@@ -511,7 +511,7 @@ int gen8_gmu_oob_set(struct kgsl_device *device,
 				100, check)) {
 		if (req == oob_perfcntr)
 			gmu->num_oob_perfcntr--;
-		WARN(1, "OOB request %s timed out\n", oob_to_str(req));
+		dev_WARN(device->dev, "OOB request %s timed out\n", oob_to_str(req));
 		ret = -ETIMEDOUT;
 		gmu_core_fault_snapshot(device, GMU_FAULT_OOB_SET);
 		trigger_reset_recovery(adreno_dev, req);
@@ -1025,7 +1025,7 @@ int gen8_gmu_parse_fw(struct adreno_device *adreno_dev)
 		if (gen8_core->gmufw_name == NULL)
 			return -EINVAL;
 
-		ret = adreno_request_firmware(&gmu->fw_image, gmufw_name,
+		ret = adreno_request_firmware(adreno_dev, &gmu->fw_image, gmufw_name,
 				gmu_pdev_dev, true);
 		if (ret)
 			return ret;
@@ -1695,7 +1695,7 @@ static int gen8_gmu_first_boot(struct adreno_device *adreno_dev)
 
 	if (adreno_dev->gmu_ab &&
 		gen8_hfi_send_get_value(adreno_dev, HFI_VALUE_GMU_AB_VOTE, 0) == 1 &&
-		!WARN_ONCE(!adreno_dev->gpucore->num_ddr_channels,
+		!dev_WARN_ONCE(device->dev, !adreno_dev->gpucore->num_ddr_channels,
 			"Number of DDR channel is not specified in gpu core")) {
 		set_bit(ADRENO_DEVICE_GMU_AB, &adreno_dev->priv);
 	} else {
@@ -2137,11 +2137,16 @@ int gen8_gmu_probe(struct kgsl_device *device,
 	if (ret)
 		goto error;
 
-	gmu_core->vma = gen8_gmu_vma;
+	/* Allocate a per-device copy of the GMU VMA layout */
+	gmu_core->vma = devm_kmemdup(&pdev->dev, gen8_gmu_vma, sizeof(gen8_gmu_vma), GFP_KERNEL);
+	if (!gmu_core->vma) {
+		ret = -ENOMEM;
+		goto error;
+	}
 	gmu_core->num_vmas = ARRAY_SIZE(gen8_gmu_vma);
 
 	for (i = 0; i < gmu_core->num_vmas; i++) {
-		struct gmu_vma_entry *vma = &gen8_gmu_vma[i];
+		struct gmu_vma_entry *vma = &gmu_core->vma[i];
 
 		vma->vma_root = RB_ROOT;
 		spin_lock_init(&vma->lock);
@@ -2395,7 +2400,7 @@ static void gmu_idle_timer(struct timer_list *t)
 	struct kgsl_device *device = container_of(t, struct kgsl_device,
 					idle_timer);
 
-	kgsl_schedule_work(&device->idle_check_ws);
+	kgsl_device_schedule_work(device, &device->idle_check_ws);
 }
 
 static int gen8_boot(struct adreno_device *adreno_dev)
@@ -2729,7 +2734,7 @@ static void gen8_gmu_pm_resume(struct adreno_device *adreno_dev)
 	struct gen8_gmu_device *gmu = to_gen8_gmu(adreno_dev);
 
 	if (WARN(!test_bit(GMU_PRIV_PM_SUSPEND, &gmu->flags),
-		"resume invoked without a suspend\n"))
+		"%s: resume invoked without a suspend\n", dev_name(device->dev)))
 		return;
 
 	adreno_put_gpu_halt(adreno_dev);

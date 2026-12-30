@@ -153,6 +153,8 @@ static inline void KGSL_STATS_ADD(uint64_t size, atomic_long_t *stat,
 struct kgsl_device;
 struct kgsl_context;
 
+#define KGSL_DEVICE_MAX 2
+
 /**
  * struct kgsl_driver - main container for global KGSL things
  * @cdev: Character device struct
@@ -179,7 +181,7 @@ struct kgsl_driver {
 	struct device virtdev;
 	struct kobject *ptkobj;
 	struct kobject *prockobj;
-	struct kgsl_device *devp[1];
+	struct kgsl_device *devp[KGSL_DEVICE_MAX];
 	struct list_head process_list;
 	/** @wp_list: List of work period allocated per uid */
 	struct list_head wp_list;
@@ -204,8 +206,6 @@ struct kgsl_driver {
 	} stats;
 	unsigned int full_cache_threshold;
 	struct workqueue_struct *workqueue;
-	/* @lockless_workqueue: Pointer to a workqueue handler which doesn't hold device mutex */
-	struct workqueue_struct *lockless_workqueue;
 	/** @pool_shrinker: Pointer to a shrinker that resizes the kgsl page pools */
 	struct shrinker *pool_shrinker;
 	/** @reclaim_shrinker: Pointer to a shrinker that reclaims kgsl memory */

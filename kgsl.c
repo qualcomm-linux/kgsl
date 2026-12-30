@@ -436,7 +436,7 @@ kgsl_mem_entry_destroy(struct kref *kref)
 	 * allocations subtract before freeing memdesc
 	 */
 	if (!(entry->memdesc.flags & KGSL_MEMFLAGS_VBO))
-		atomic64_sub(entry->memdesc.size, &entry->priv->stats[memtype].cur);
+		atomic64_sub(entry->memdesc.size, &entry->priv->shared->stats[memtype].cur);
 
 	/* Detach from process list */
 	kgsl_mem_entry_detach_process(entry);
@@ -465,7 +465,7 @@ void kgsl_mem_entry_destroy_deferred(struct kref *kref)
 		container_of(kref, struct kgsl_mem_entry, refcount);
 
 	INIT_WORK(&entry->work, _deferred_destroy);
-	queue_work(kgsl_driver.lockless_workqueue, &entry->work);
+	queue_work(entry->priv->device->lockless_wq, &entry->work);
 }
 
 /* Scheduled by kgsl_context_destroy_deferred() */
@@ -483,7 +483,7 @@ void kgsl_context_destroy_deferred(struct kref *kref)
 		container_of(kref, struct kgsl_context, refcount);
 
 	INIT_WORK(&context->deferred_destroy_ws, _deferred_context_destroy);
-	queue_work(kgsl_driver.lockless_workqueue, &context->deferred_destroy_ws);
+	queue_work(context->device->lockless_wq, &context->deferred_destroy_ws);
 }
 
 /* Commit the entry to the process so it can be accessed by other operations */
@@ -629,6 +629,9 @@ static void kgsl_context_debug_info(struct kgsl_device *device)
 
 	list_for_each_entry(p, &kgsl_driver.process_list, list) {
 		int total_contexts = 0, num_detached = 0;
+
+		if (p->device != device)
+			continue;
 
 		idr_for_each_entry(&device->context_idr, context, next) {
 			if (context->proc_priv == p) {
@@ -969,6 +972,55 @@ static void kgsl_put_work_period(struct gpu_work_period *wp)
 		kref_put(&wp->refcount, kgsl_work_period_release);
 }
 
+/*
+ * Get the kgsl_process_shared of the process @pid. If another process_private
+ * of the process exists it already has one, so use that. Otherwise allocate a
+ * new one and create the sysfs files of the process. Caller must hold
+ * kgsl_driver.process_mutex. All adds to and removals from the process list
+ * hold it, so the list is walked here without proclist_lock.
+ */
+static struct kgsl_process_shared *kgsl_process_shared_get(
+		struct kgsl_device *device, struct pid *pid)
+{
+	struct kgsl_process_private *p;
+	struct kgsl_process_shared *shared;
+
+	/*
+	 * The process list only changes under process_mutex, which the caller
+	 * holds. So the list can be walked here without proclist_lock.
+	 */
+	list_for_each_entry(p, &kgsl_driver.process_list, list) {
+		if (p->pid == pid) {
+			refcount_inc(&p->shared->refs);
+			return p->shared;
+		}
+	}
+
+	shared = kzalloc(sizeof(*shared), GFP_KERNEL);
+	if (!shared)
+		return ERR_PTR(-ENOMEM);
+
+	refcount_set(&shared->refs, 1);
+	kgsl_reclaim_proc_shared_init(shared);
+
+	kgsl_process_init_sysfs(device, shared, pid_nr(pid));
+
+	return shared;
+}
+
+/*
+ * Drop a reference to @shared. The last reference removes the sysfs directory
+ * of the process and frees @shared. Caller must hold kgsl_driver.process_mutex.
+ */
+static void kgsl_process_shared_put(struct kgsl_process_shared *shared)
+{
+	if (!refcount_dec_and_test(&shared->refs))
+		return;
+
+	kgsl_process_uninit_sysfs(shared);
+	kfree(shared);
+}
+
 /**
  * kgsl_destroy_process_private() - Cleanup function to free process private
  * @kref: - Pointer to object being destroyed's kref struct
@@ -982,7 +1034,7 @@ static void kgsl_destroy_process_private(struct kref *kref)
 {
 	struct kgsl_process_private *private = container_of(kref,
 			struct kgsl_process_private, refcount);
-	struct kgsl_device *device = KGSL_MMU_DEVICE(private->pagetable->mmu);
+	struct kgsl_device *device = private->device;
 
 	kgsl_put_work_period(private->period);
 	/*
@@ -994,8 +1046,6 @@ static void kgsl_destroy_process_private(struct kref *kref)
 	 */
 	mutex_lock(&kgsl_driver.process_mutex);
 	debugfs_remove_recursive(private->debug_root);
-	kobject_put(&private->kobj_memtype);
-	kobject_put(&private->kobj);
 
 	/* When using global pagetables, do not detach global pagetable */
 	if (private->pagetable->name != KGSL_MMU_GLOBAL_PT)
@@ -1005,6 +1055,12 @@ static void kgsl_destroy_process_private(struct kref *kref)
 	write_lock(&kgsl_driver.proclist_lock);
 	list_del(&private->list);
 	write_unlock(&kgsl_driver.proclist_lock);
+
+	/*
+	 * Readers of the process list use private->shared, so put it only
+	 * after the process struct is off the list
+	 */
+	kgsl_process_shared_put(private->shared);
 	mutex_unlock(&kgsl_driver.process_mutex);
 
 	kfree(private->cmdline);
@@ -1037,6 +1093,29 @@ kgsl_process_private_put(struct kgsl_process_private *private)
 		kref_put(&private->refcount, kgsl_destroy_process_private);
 }
 
+static void _deferred_process_destroy(struct work_struct *work)
+{
+	struct kgsl_process_private *private =
+		container_of(work, struct kgsl_process_private, deferred_destroy_ws);
+
+	kgsl_destroy_process_private(&private->refcount);
+}
+
+static void kgsl_destroy_process_private_deferred(struct kref *kref)
+{
+	struct kgsl_process_private *private =
+		container_of(kref, struct kgsl_process_private, refcount);
+
+	INIT_WORK(&private->deferred_destroy_ws, _deferred_process_destroy);
+	kgsl_schedule_work(&private->deferred_destroy_ws);
+}
+
+void kgsl_process_private_put_deferred(struct kgsl_process_private *private)
+{
+	if (private)
+		kref_put(&private->refcount, kgsl_destroy_process_private_deferred);
+}
+
 /**
  * kgsl_process_private_find() - Find the process associated with the specified
  * name
@@ -1058,6 +1137,41 @@ struct kgsl_process_private *kgsl_process_private_find(pid_t pid)
 	read_unlock(&kgsl_driver.proclist_lock);
 
 	return private;
+}
+
+/**
+ * kgsl_process_private_get_all() - Get the process structs of a process
+ * @shared: The kgsl_process_shared of the process
+ * @privs: Array of KGSL_DEVICE_MAX entries to store the process structs in
+ *
+ * Take a reference to each process struct that uses @shared and store it in
+ * @privs. Process structs that are being destroyed are skipped. The caller
+ * must put each reference back with kgsl_process_private_put() or
+ * kgsl_process_private_put_deferred().
+ *
+ * Return: the number of process structs stored in @privs.
+ */
+int kgsl_process_private_get_all(struct kgsl_process_shared *shared,
+		struct kgsl_process_private **privs)
+{
+	struct kgsl_process_private *p;
+	int count = 0;
+
+	read_lock(&kgsl_driver.proclist_lock);
+	list_for_each_entry(p, &kgsl_driver.process_list, list) {
+		if (p->shared != shared)
+			continue;
+
+		/* A process has at most one live process struct per device */
+		if (WARN_ON_ONCE(count == KGSL_DEVICE_MAX))
+			break;
+
+		if (kgsl_process_private_get(p))
+			privs[count++] = p;
+	}
+	read_unlock(&kgsl_driver.proclist_lock);
+
+	return count;
 }
 
 void kgsl_work_period_update(struct kgsl_device *device,
@@ -1124,7 +1238,7 @@ static void _log_gpu_work_events(struct work_struct *work)
 
 		if (!atomic_read(&wp->active_cmds)) {
 			__clear_bit(KGSL_WORK_PERIOD, &wp->flags);
-			queue_work(kgsl_driver.lockless_workqueue, &wp->defer_ws);
+			queue_work(device->lockless_wq, &wp->defer_ws);
 		} else {
 			restart = true;
 		}
@@ -1153,7 +1267,7 @@ static void kgsl_work_period_timer(struct timer_list *t)
 {
 	struct kgsl_device *device = kgsl_timer_container_of(device, t, work_period_timer);
 
-	queue_work(kgsl_driver.lockless_workqueue, &device->work_period_ws);
+	queue_work(device->lockless_wq, &device->work_period_ws);
 }
 
 static struct gpu_work_period *kgsl_get_work_period(uid_t uid)
@@ -1191,7 +1305,7 @@ static struct kgsl_process_private *kgsl_process_private_new(
 
 	/* Search in the process list */
 	list_for_each_entry(private, &kgsl_driver.process_list, list) {
-		if (private->pid == cur_pid) {
+		if (private->pid == cur_pid && private->device == device) {
 			if (!kgsl_process_private_get(private)) {
 				/*
 				 * This will happen only if refcount is zero
@@ -1224,10 +1338,20 @@ static struct kgsl_process_private *kgsl_process_private_new(
 		return ERR_PTR(-ENOMEM);
 	}
 
+	private->shared = kgsl_process_shared_get(device, cur_pid);
+	if (IS_ERR(private->shared)) {
+		int err = PTR_ERR(private->shared);
+
+		put_pid(cur_pid);
+		kfree(private);
+		return ERR_PTR(err);
+	}
+
 	private->period = kgsl_get_work_period(current_uid().val);
 	if (IS_ERR(private->period)) {
 		int err = PTR_ERR(private->period);
 
+		kgsl_process_shared_put(private->shared);
 		kfree(private);
 		return ERR_PTR(err);
 	}
@@ -1236,6 +1360,7 @@ static struct kgsl_process_private *kgsl_process_private_new(
 
 	private->fd_count = 1;
 	private->pid = cur_pid;
+	private->device = device;
 	private->mm = current->mm;
 	mmgrab(current->mm);
 	get_task_comm(private->comm, current->group_leader);
@@ -1256,6 +1381,7 @@ static struct kgsl_process_private *kgsl_process_private_new(
 	if (IS_ERR(private->pagetable)) {
 		int err = PTR_ERR(private->pagetable);
 
+		kgsl_process_shared_put(private->shared);
 		kgsl_put_work_period(private->period);
 		idr_destroy(&private->mem_idr);
 		idr_destroy(&private->syncsource_idr);
@@ -1270,7 +1396,6 @@ static struct kgsl_process_private *kgsl_process_private_new(
 	/* Allocate profile memory for gmu based DCVS targets */
 	device->ftbl->alloc_dcvs_profile_memory(device, private);
 	mutex_init(&private->profile.profile_mutex);
-	kgsl_process_init_sysfs(device, private);
 	kgsl_process_init_debugfs(private);
 	write_lock(&kgsl_driver.proclist_lock);
 	list_add(&private->list, &kgsl_driver.process_list);
@@ -1369,18 +1494,24 @@ static struct kgsl_process_private *kgsl_process_private_open(
 int kgsl_gpu_frame_count(pid_t pid, u64 *frame_count)
 {
 	struct kgsl_process_private *p;
+	bool found = false;
 
 	if (!frame_count)
 		return -EINVAL;
 
-	p = kgsl_process_private_find(pid);
-	if (!p)
-		return -ENOENT;
+	*frame_count = 0;
 
-	*frame_count = atomic64_read(&p->frame_count);
-	kgsl_process_private_put(p);
+	/* Aggregate frame counts across all devices for this PID */
+	read_lock(&kgsl_driver.proclist_lock);
+	list_for_each_entry(p, &kgsl_driver.process_list, list) {
+		if (pid_nr(p->pid) == pid) {
+			*frame_count += atomic64_read(&p->frame_count);
+			found = true;
+		}
+	}
+	read_unlock(&kgsl_driver.proclist_lock);
 
-	return 0;
+	return found ? 0 : -ENOENT;
 }
 EXPORT_SYMBOL(kgsl_gpu_frame_count);
 
@@ -3080,9 +3211,9 @@ static int kgsl_setup_anon_useraddr(struct kgsl_device *device, struct kgsl_page
 		ret = kgsl_mmu_set_svm_region(pagetable,
 			(uint64_t) hostptr, (uint64_t) size);
 
-		/* if OOM, retry once after flushing lockless_workqueue */
+		/* if OOM, retry once after flushing the lockless workqueue */
 		if (ret == -ENOMEM) {
-			flush_workqueue(kgsl_driver.lockless_workqueue);
+			flush_workqueue(device->lockless_wq);
 			ret = kgsl_mmu_set_svm_region(pagetable,
 				(uint64_t) hostptr, (uint64_t) size);
 		}
@@ -3240,10 +3371,11 @@ static long _gpuobj_map_dma_buf(struct kgsl_device *device,
 static void kgsl_process_add_stats(struct kgsl_process_private *priv,
 	unsigned int type, uint64_t size)
 {
-	u64 ret = atomic64_add_return(size, &priv->stats[type].cur);
+	struct kgsl_process_shared *shared = priv->shared;
+	u64 ret = atomic64_add_return(size, &shared->stats[type].cur);
 
-	if (ret > priv->stats[type].max)
-		priv->stats[type].max = ret;
+	if (ret > shared->stats[type].max)
+		shared->stats[type].max = ret;
 }
 
 u64 kgsl_get_stats(pid_t pid)
@@ -3259,7 +3391,7 @@ u64 kgsl_get_stats(pid_t pid)
 	if (!process)
 		return 0;
 
-	ret = atomic64_read(&process->stats[KGSL_MEM_ENTRY_KERNEL].cur);
+	ret = atomic64_read(&process->shared->stats[KGSL_MEM_ENTRY_KERNEL].cur);
 	kgsl_process_private_put(process);
 
 	return ret;
@@ -4696,7 +4828,7 @@ kgsl_gpumem_vm_close(struct vm_area_struct *vma)
 	 * gone away
 	 */
 	if (!atomic_dec_return(&entry->map_count))
-		atomic64_sub(entry->memdesc.size, &entry->priv->gpumem_mapped);
+		atomic64_sub(entry->memdesc.size, &entry->priv->shared->gpumem_mapped);
 
 	kgsl_mem_entry_put(entry);
 }
@@ -4934,9 +5066,9 @@ kgsl_get_unmapped_area(struct file *file, unsigned long addr,
 					       (int) val);
 	} else {
 		val = get_svm_unmapped_area(file, entry, addr, len, flags);
-		/* if OOM, retry once after flushing lockless_workqueue */
+		/* if OOM, retry once after flushing the lockless workqueue */
 		if (val == -ENOMEM) {
-			flush_workqueue(kgsl_driver.lockless_workqueue);
+			flush_workqueue(device->lockless_wq);
 			val = get_svm_unmapped_area(file, entry, addr, len, flags);
 		}
 		if (IS_ERR_VALUE(val))
@@ -5037,7 +5169,7 @@ static int kgsl_mmap(struct file *file, struct vm_area_struct *vma)
 	vma->vm_pgoff = 0;
 
 	if (atomic_inc_return(&entry->map_count) == 1)
-		atomic64_add(entry->memdesc.size, &entry->priv->gpumem_mapped);
+		atomic64_add(entry->memdesc.size, &entry->priv->shared->gpumem_mapped);
 
 	trace_kgsl_mem_mmap(entry, vma->vm_start);
 	return 0;
@@ -5091,8 +5223,11 @@ static void _unregister_device(struct kgsl_device *device)
 {
 	int minor;
 
-	if (device->gpu_sysfs_kobj.state_initialized)
+	if (device->gpu_sysfs_kobj.state_initialized) {
+		if (!device->id)
+			sysfs_remove_link(kernel_kobj, "gpu");
 		kobject_put(&device->gpu_sysfs_kobj);
+	}
 
 	mutex_lock(&kgsl_driver.devlock);
 	for (minor = 0; minor < ARRAY_SIZE(kgsl_driver.devp); minor++) {
@@ -5169,21 +5304,12 @@ static int _register_device(struct kgsl_device *device)
 	int minor, ret;
 	dev_t dev;
 
-	/* Find a minor for the device */
+	/* The minor is the device id so that the minor, name and id all match */
+	minor = device->id;
 
 	mutex_lock(&kgsl_driver.devlock);
-	for (minor = 0; minor < ARRAY_SIZE(kgsl_driver.devp); minor++) {
-		if (kgsl_driver.devp[minor] == NULL) {
-			kgsl_driver.devp[minor] = device;
-			break;
-		}
-	}
+	kgsl_driver.devp[minor] = device;
 	mutex_unlock(&kgsl_driver.devlock);
-
-	if (minor == ARRAY_SIZE(kgsl_driver.devp)) {
-		pr_err("kgsl: minor devices exhausted\n");
-		return -ENODEV;
-	}
 
 	/* Create the device */
 	dev = MKDEV(MAJOR(kgsl_driver.major), minor);
@@ -5218,9 +5344,22 @@ static int _register_device(struct kgsl_device *device)
 	set_dma_ops(device->dev, NULL);
 
 	WARN_ON(kobject_init_and_add(&device->gpu_sysfs_kobj, &kgsl_gpu_sysfs_ktype,
-		kernel_kobj, "gpu"));
+		kernel_kobj, "gpu%u", device->id));
+
+	/* Keep /sys/kernel/gpu as a link to /sys/kernel/gpu0 for existing users */
+	if (!device->id && device->gpu_sysfs_kobj.state_in_sysfs)
+		WARN_ON(sysfs_create_link(kernel_kobj, &device->gpu_sysfs_kobj, "gpu"));
 
 	return 0;
+}
+
+/*
+ * Name an interrupt after the device that requests it, followed by its DT
+ * name, so that the interrupts of the GPUs can be told apart.
+ */
+static const char *kgsl_irq_name(struct device *dev, const char *name)
+{
+	return devm_kasprintf(dev, GFP_KERNEL, "%s:%s", dev_name(dev), name);
 }
 
 int kgsl_request_irq(struct platform_device *pdev, const char *name,
@@ -5257,6 +5396,10 @@ int kgsl_request_irq(struct platform_device *pdev, const char *name,
 		return num;
 	}
 
+	irq_name = kgsl_irq_name(&pdev->dev, irq_name);
+	if (!irq_name)
+		return -ENOMEM;
+
 	ret = devm_request_irq(&pdev->dev, num, handler, IRQF_TRIGGER_HIGH,
 		irq_name, data);
 
@@ -5274,12 +5417,17 @@ int kgsl_request_irq_optional(struct platform_device *pdev, const  char *name,
 		irq_handler_t handler, void *data)
 {
 	int ret, num = platform_get_irq_byname_optional(pdev, name);
+	const char *irq_name;
 
 	if (num < 0)
 		return num;
 
+	irq_name = kgsl_irq_name(&pdev->dev, name);
+	if (!irq_name)
+		return -ENOMEM;
+
 	ret = devm_request_irq(&pdev->dev, num, handler, IRQF_TRIGGER_HIGH,
-		name, data);
+		irq_name, data);
 
 	if (ret) {
 		dev_err(&pdev->dev, "Unable to get interrupt %s: %d\n",
@@ -5319,9 +5467,22 @@ int kgsl_of_property_read_ddrtype(struct device_node *node, const char *base,
 
 int kgsl_iommu_probe_standard(struct kgsl_device *device, struct platform_device *pdev);
 
+void kgsl_flush_lockless_workqueues(void)
+{
+	int i;
+
+	mutex_lock(&kgsl_driver.devlock);
+	for (i = 0; i < ARRAY_SIZE(kgsl_driver.devp); i++) {
+		if (kgsl_driver.devp[i] && kgsl_driver.devp[i]->lockless_wq)
+			flush_workqueue(kgsl_driver.devp[i]->lockless_wq);
+	}
+	mutex_unlock(&kgsl_driver.devlock);
+}
+
 int kgsl_device_platform_probe(struct kgsl_device *device)
 {
 	struct platform_device *pdev = device->pdev;
+	char name[TASK_COMM_LEN];
 	int status = -EINVAL;
 
 	status = _register_device(device);
@@ -5337,7 +5498,8 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
 	if (status)
 		goto error;
 
-	device->events_worker = kgsl_kthread_run_worker(0, "kgsl-events");
+	device->events_worker = kgsl_kthread_run_worker(0, "%s",
+		kgsl_per_device_name(name, TASK_COMM_LEN, "kgsl-events", device->id));
 
 	if (IS_ERR(device->events_worker)) {
 		status = PTR_ERR(device->events_worker);
@@ -5347,9 +5509,21 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
 
 	sched_set_fifo(device->events_worker->task);
 
-	status = kgsl_reclaim_init();
-	if (status)
+	device->wq = alloc_workqueue("kgsl-workqueue%u",
+		WQ_UNBOUND | WQ_MEM_RECLAIM | WQ_SYSFS, 0, device->id);
+	if (!device->wq) {
+		status = -ENOMEM;
+		dev_err(device->dev, "Failed to create device workqueue\n");
 		goto error_pwrctrl_close;
+	}
+
+	device->lockless_wq = alloc_workqueue("kgsl-lockless-work%u",
+		WQ_UNBOUND | WQ_MEM_RECLAIM, 0, device->id);
+	if (!device->lockless_wq) {
+		status = -ENOMEM;
+		dev_err(device->dev, "Failed to create device lockless workqueue\n");
+		goto error_wq;
+	}
 
 	rwlock_init(&device->context_lock);
 	spin_lock_init(&device->submit_lock);
@@ -5374,6 +5548,9 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
 
 	return 0;
 
+error_wq:
+	destroy_workqueue(device->wq);
+	device->wq = NULL;
 error_pwrctrl_close:
 	if (!IS_ERR(device->events_worker))
 		kthread_destroy_worker(device->events_worker);
@@ -5382,6 +5559,19 @@ error_pwrctrl_close:
 error:
 	_unregister_device(device);
 	return status;
+}
+
+void kgsl_device_destroy_workqueues(struct kgsl_device *device)
+{
+	if (device->wq) {
+		destroy_workqueue(device->wq);
+		device->wq = NULL;
+	}
+
+	if (device->lockless_wq) {
+		destroy_workqueue(device->lockless_wq);
+		device->lockless_wq = NULL;
+	}
 }
 
 void kgsl_device_platform_remove(struct kgsl_device *device)
@@ -5413,11 +5603,6 @@ void kgsl_core_exit(void)
 	if (kgsl_driver.workqueue) {
 		destroy_workqueue(kgsl_driver.workqueue);
 		kgsl_driver.workqueue = NULL;
-	}
-
-	if (kgsl_driver.lockless_workqueue) {
-		destroy_workqueue(kgsl_driver.lockless_workqueue);
-		kgsl_driver.lockless_workqueue = NULL;
 	}
 
 	kgsl_events_exit();
@@ -5545,24 +5730,15 @@ int __init kgsl_core_init(void)
 		goto err;
 	}
 
-	/*
-	 * The lockless workqueue is used to perform work which doesn't need to
-	 * take the device mutex
-	 */
-	kgsl_driver.lockless_workqueue = alloc_workqueue("kgsl-lockless-work",
-		WQ_UNBOUND | WQ_MEM_RECLAIM, 0);
-
-	if (!kgsl_driver.lockless_workqueue) {
-		pr_err("kgsl: Failed to allocate lockless workqueue\n");
-		result = -ENOMEM;
-		goto err;
-	}
-
 	kgsl_eventlog_init();
 
 	kgsl_events_init();
 
 	result = kgsl_drawobjs_cache_init();
+	if (result)
+		goto err;
+
+	result = kgsl_reclaim_init();
 	if (result)
 		goto err;
 

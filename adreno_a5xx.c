@@ -8,7 +8,6 @@
 #include <linux/delay.h>
 #include <linux/firmware.h>
 #include <linux/of.h>
-#include <linux/of_device.h>
 #include <linux/version.h>
 #if IS_ENABLED(CONFIG_QCOM_SCM_ADDON)
 #include <linux/firmware/qcom/qcom_scm_addon.h>
@@ -73,10 +72,9 @@ static int a5xx_probe(struct platform_device *pdev,
 	struct kgsl_device *device;
 	int ret;
 
-	adreno_dev = (struct adreno_device *)
-		of_device_get_match_data(&pdev->dev);
-
-	memset(adreno_dev, 0, sizeof(*adreno_dev));
+	adreno_dev = devm_kzalloc(&pdev->dev, sizeof(*adreno_dev), GFP_KERNEL);
+	if (!adreno_dev)
+		return -ENOMEM;
 
 	adreno_dev->gpucore = gpucore;
 	adreno_dev->chipid = chipid;
@@ -571,7 +569,7 @@ static int _load_gpmu_firmware(struct adreno_device *adreno_dev)
 	if (a5xx_core->gpmufw_name == NULL)
 		return 0;
 
-	ret = adreno_request_firmware(&fw, a5xx_core->gpmufw_name,
+	ret = adreno_request_firmware(adreno_dev, &fw, a5xx_core->gpmufw_name,
 			&device->pdev->dev, true);
 	if (ret || fw == NULL)
 		return ret;
@@ -840,7 +838,7 @@ static void _load_regfile(struct adreno_device *adreno_dev)
 	if (!a5xx_core->regfw_name)
 		return;
 
-	ret = adreno_request_firmware(&fw, a5xx_core->regfw_name,
+	ret = adreno_request_firmware(adreno_dev, &fw, a5xx_core->regfw_name,
 			&device->pdev->dev, true);
 	if (ret)
 		return;
@@ -1248,7 +1246,8 @@ static void _setup_throttling_counters(struct adreno_device *adreno_dev)
 			&adreno_dev->gpmu_throttle_counters[i], NULL);
 	}
 
-	WARN_ONCE(ret, "Unable to get one or more clock throttling registers\n");
+	dev_WARN_ONCE(KGSL_DEVICE(adreno_dev)->dev, ret,
+		"Unable to get one or more clock throttling registers\n");
 }
 
 /*
@@ -2128,7 +2127,7 @@ static void a5xx_cp_callback(struct adreno_device *adreno_dev, int bit)
 			kgsl_regwrite(device, A5XX_RBBM_INT_0_MASK,
 				adreno_dev->irq_mask);
 
-			kgsl_schedule_work(&adreno_dev->irq_storm_work);
+			kgsl_device_schedule_work(device, &adreno_dev->irq_storm_work);
 
 			return;
 		}
@@ -2172,7 +2171,7 @@ static void a5xx_gpmu_int_callback(struct adreno_device *adreno_dev, int bit)
 				/* Stop GPMU */
 				kgsl_regwrite(device,
 					A5XX_GPMU_CM3_SYSRESET, 1);
-				kgsl_schedule_work(&adreno_dev->gpmu_work);
+				kgsl_device_schedule_work(device, &adreno_dev->gpmu_work);
 			}
 			fallthrough;
 		case BIT(FW_INTR_INFO):

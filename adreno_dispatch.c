@@ -53,9 +53,6 @@ unsigned int adreno_drawobj_timeout = 2000;
 /* Interval for reading and comparing fault detection registers */
 static unsigned int _fault_timer_interval = 200;
 
-/* Use a kmem cache to speed up allocations for dispatcher jobs */
-static struct kmem_cache *jobs_cache;
-
 #define DRAWQUEUE_RB(_drawqueue) \
 	((struct adreno_ringbuffer *) \
 		container_of((_drawqueue),\
@@ -398,7 +395,7 @@ static int dispatcher_queue_context(struct adreno_device *adreno_dev,
 		return 0;
 
 	/* This function can be called in an atomic context */
-	job = kmem_cache_alloc(jobs_cache, GFP_ATOMIC);
+	job = kmem_cache_alloc(dispatcher->jobs_cache, GFP_ATOMIC);
 	if (!job) {
 		kgsl_context_put(&drawctxt->base);
 		return -ENOMEM;
@@ -732,7 +729,7 @@ static void dispatcher_handle_jobs_list(struct adreno_device *adreno_dev,
 
 		if (kgsl_context_is_bad(&job->drawctxt->base)) {
 			kgsl_context_put(&job->drawctxt->base);
-			kmem_cache_free(jobs_cache, job);
+			kmem_cache_free(dispatcher->jobs_cache, job);
 			continue;
 		}
 
@@ -746,7 +743,7 @@ static void dispatcher_handle_jobs_list(struct adreno_device *adreno_dev,
 		 */
 		if (test_and_set_bit(job->drawctxt->base.id, map)) {
 			kgsl_context_put(&job->drawctxt->base);
-			kmem_cache_free(jobs_cache, job);
+			kmem_cache_free(dispatcher->jobs_cache, job);
 			continue;
 		}
 
@@ -768,7 +765,7 @@ static void dispatcher_handle_jobs_list(struct adreno_device *adreno_dev,
 		 */
 		if (!ret || ret == -ENOENT) {
 			kgsl_context_put(&job->drawctxt->base);
-			kmem_cache_free(jobs_cache, job);
+			kmem_cache_free(dispatcher->jobs_cache, job);
 			continue;
 		}
 
@@ -1204,7 +1201,7 @@ static int adreno_dispatcher_queue_cmds(struct kgsl_device_private *dev_priv,
 	/* wait for the suspend gate */
 	wait_for_completion(&device->halt_gate);
 
-	job = kmem_cache_alloc(jobs_cache, GFP_KERNEL);
+	job = kmem_cache_alloc(adreno_dev->dispatcher.jobs_cache, GFP_KERNEL);
 	if (!job)
 		return -ENOMEM;
 
@@ -1215,7 +1212,7 @@ static int adreno_dispatcher_queue_cmds(struct kgsl_device_private *dev_priv,
 	ret = _check_context_state_to_queue_cmds(drawctxt, count);
 	if (ret) {
 		spin_unlock(&drawctxt->lock);
-		kmem_cache_free(jobs_cache, job);
+		kmem_cache_free(adreno_dev->dispatcher.jobs_cache, job);
 		return ret;
 	}
 
@@ -1233,7 +1230,7 @@ static int adreno_dispatcher_queue_cmds(struct kgsl_device_private *dev_priv,
 		 */
 		if (timestamp_cmp(drawctxt->timestamp, user_ts) >= 0) {
 			spin_unlock(&drawctxt->lock);
-			kmem_cache_free(jobs_cache, job);
+			kmem_cache_free(adreno_dev->dispatcher.jobs_cache, job);
 			return -ERANGE;
 		}
 	}
@@ -1246,7 +1243,7 @@ static int adreno_dispatcher_queue_cmds(struct kgsl_device_private *dev_priv,
 				drawobj[i], timestamp, user_ts);
 			if (ret) {
 				spin_unlock(&drawctxt->lock);
-				kmem_cache_free(jobs_cache, job);
+				kmem_cache_free(adreno_dev->dispatcher.jobs_cache, job);
 			}
 
 			if (ret == 1)
@@ -1259,7 +1256,7 @@ static int adreno_dispatcher_queue_cmds(struct kgsl_device_private *dev_priv,
 				drawobj[i], timestamp, user_ts);
 			if (ret) {
 				spin_unlock(&drawctxt->lock);
-				kmem_cache_free(jobs_cache, job);
+				kmem_cache_free(adreno_dev->dispatcher.jobs_cache, job);
 				return ret;
 			}
 			break;
@@ -1271,7 +1268,7 @@ static int adreno_dispatcher_queue_cmds(struct kgsl_device_private *dev_priv,
 				timestamp, user_ts);
 			if (ret) {
 				spin_unlock(&drawctxt->lock);
-				kmem_cache_free(jobs_cache, job);
+				kmem_cache_free(adreno_dev->dispatcher.jobs_cache, job);
 				return ret;
 			}
 			break;
@@ -1280,7 +1277,7 @@ static int adreno_dispatcher_queue_cmds(struct kgsl_device_private *dev_priv,
 			break;
 		default:
 			spin_unlock(&drawctxt->lock);
-			kmem_cache_free(jobs_cache, job);
+			kmem_cache_free(adreno_dev->dispatcher.jobs_cache, job);
 			return -EINVAL;
 		}
 
@@ -1298,7 +1295,7 @@ static int adreno_dispatcher_queue_cmds(struct kgsl_device_private *dev_priv,
 		llist_add(&job->node,
 			&adreno_dev->dispatcher.jobs[drawctxt->base.priority]);
 	} else {
-		kmem_cache_free(jobs_cache, job);
+		kmem_cache_free(adreno_dev->dispatcher.jobs_cache, job);
 		goto done;
 	}
 
@@ -2556,7 +2553,7 @@ static void adreno_dispatcher_close(struct adreno_device *adreno_dev)
 
 	kobject_put(&dispatcher->kobj);
 
-	kmem_cache_destroy(jobs_cache);
+	kmem_cache_destroy(dispatcher->jobs_cache);
 
 	clear_bit(ADRENO_DISPATCHER_INIT, &dispatcher->priv);
 }
@@ -2705,6 +2702,7 @@ int adreno_dispatcher_init(struct adreno_device *adreno_dev)
 {
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 	struct adreno_dispatcher *dispatcher = &adreno_dev->dispatcher;
+	char name[64];
 	int ret, i;
 
 	if (test_bit(ADRENO_DISPATCHER_INIT, &dispatcher->priv))
@@ -2715,10 +2713,21 @@ int adreno_dispatcher_init(struct adreno_device *adreno_dev)
 	if (ret)
 		return ret;
 
-	adreno_dev->scheduler_worker = kgsl_kthread_run_worker(0, "kgsl_dispatcher");
+	adreno_dev->scheduler_worker = kgsl_kthread_run_worker(0, "%s",
+		kgsl_per_device_name(name, TASK_COMM_LEN, "kgsl_dispatcher", device->id));
 	if (IS_ERR(adreno_dev->scheduler_worker)) {
 		kobject_put(&dispatcher->kobj);
 		return PTR_ERR(adreno_dev->scheduler_worker);
+	}
+
+	snprintf(name, sizeof(name), "adreno_dispatch_job%u", device->id);
+	dispatcher->jobs_cache = kmem_cache_create(name,
+		sizeof(struct adreno_dispatch_job),
+		__alignof__(struct adreno_dispatch_job), 0, NULL);
+	if (!dispatcher->jobs_cache) {
+		kthread_destroy_worker(adreno_dev->scheduler_worker);
+		kobject_put(&dispatcher->kobj);
+		return -ENOMEM;
 	}
 
 	WARN_ON(sysfs_create_files(&device->dev->kobj, _dispatch_attr_list));
@@ -2731,8 +2740,6 @@ int adreno_dispatcher_init(struct adreno_device *adreno_dev)
 
 	init_completion(&dispatcher->idle_gate);
 	complete_all(&dispatcher->idle_gate);
-
-	jobs_cache = KMEM_CACHE(adreno_dispatch_job, 0);
 
 	for (i = 0; i < ARRAY_SIZE(dispatcher->jobs); i++) {
 		init_llist_head(&dispatcher->jobs[i]);
@@ -2792,7 +2799,7 @@ int adreno_dispatcher_idle(struct adreno_device *adreno_dev)
 				msecs_to_jiffies(ADRENO_IDLE_TIMEOUT));
 		if (ret == 0) {
 			ret = -ETIMEDOUT;
-			WARN(1, "Dispatcher halt timeout\n");
+			dev_WARN(device->dev, "Dispatcher halt timeout\n");
 		} else if (ret < 0) {
 			dev_err(device->dev, "Dispatcher halt failed %d\n", ret);
 		} else {

@@ -102,7 +102,6 @@ static unsigned int counter_delta(struct kgsl_device *device,
 static struct device_node *
 	adreno_get_gpu_model_node(struct platform_device *pdev);
 
-static struct adreno_device device_3d0;
 static bool adreno_preemption_enable;
 static u32 kgsl_gpu_sku_override = U32_MAX;
 static u32 kgsl_gpu_speed_bin_override = U32_MAX;
@@ -186,6 +185,7 @@ int adreno_populate_ctxt_record_size(struct adreno_device *adreno_dev)
 
 struct adreno_fw_work {
 	struct work_struct work;
+	struct workqueue_struct *wq;
 	const struct firmware **fw;
 	const char *name;
 	struct device *device;
@@ -202,7 +202,7 @@ static void adreno_fw_load_worker(struct work_struct *work)
 
 static int adreno_fw_dispatch(struct adreno_fw_work *work)
 {
-	queue_work(kgsl_driver.lockless_workqueue, &work->work);
+	queue_work(work->wq, &work->work);
 	flush_work(&work->work);
 	return work->ret;
 }
@@ -219,10 +219,11 @@ static int adreno_fw_dispatch(struct adreno_fw_work *work)
  * request_firmware() to fail with -ELOOP. A workqueue thread has
  * current->nameidata == NULL, so total_link_count is reset for every lookup.
  */
-int adreno_request_firmware(const struct firmware **fw, const char *name,
-		struct device *device, bool log_error)
+int adreno_request_firmware(struct adreno_device *adreno_dev, const struct firmware **fw,
+		const char *name, struct device *device, bool log_error)
 {
 	struct adreno_fw_work work = {
+		.wq = KGSL_DEVICE(adreno_dev)->lockless_wq,
 		.fw = fw, .name = name, .device = device,
 	};
 	int ret;
@@ -260,7 +261,7 @@ int adreno_get_firmware(struct adreno_device *adreno_dev,
 	if (!IS_ERR_OR_NULL(firmware->memdesc))
 		return 0;
 
-	ret = adreno_request_firmware(&fw, fwfile, &device->pdev->dev, log_error);
+	ret = adreno_request_firmware(adreno_dev, &fw, fwfile, &device->pdev->dev, log_error);
 
 	if (ret)
 		return ret;
@@ -354,7 +355,7 @@ int adreno_zap_shader_load(struct adreno_device *adreno_dev,
 	if (ret)
 		return ret;
 
-	ret = adreno_request_firmware(&fw, firmware_name, dev, true);
+	ret = adreno_request_firmware(adreno_dev, &fw, firmware_name, dev, true);
 	if (ret)
 		return ret;
 
@@ -516,6 +517,7 @@ void adreno_touch_wake(struct kgsl_device *device)
 		schedule_work(&adreno_dev->input_work);
 }
 
+#ifdef CONFIG_INPUT
 /*
  * Process input events and schedule work if needed.  At this point we are only
  * interested in groking EV_ABS touchscreen events
@@ -530,7 +532,6 @@ static void adreno_input_event(struct input_handle *handle, unsigned int type,
 		adreno_touch_wake(device);
 }
 
-#ifdef CONFIG_INPUT
 static int adreno_input_connect(struct input_handler *handler,
 		struct input_dev *dev, const struct input_device_id *id)
 {
@@ -566,14 +567,6 @@ static void adreno_input_disconnect(struct input_handle *handle)
 	input_unregister_handle(handle);
 	kfree(handle);
 }
-#else
-static int adreno_input_connect(struct input_handler *handler,
-		struct input_dev *dev, const struct input_device_id *id)
-{
-	return 0;
-}
-static void adreno_input_disconnect(struct input_handle *handle) {}
-#endif
 
 /*
  * We are only interested in EV_ABS events so only register handlers for those
@@ -590,14 +583,7 @@ static const struct input_device_id adreno_input_ids[] = {
 	},
 	{ },
 };
-
-static struct input_handler adreno_input_handler = {
-	.event = adreno_input_event,
-	.connect = adreno_input_connect,
-	.disconnect = adreno_input_disconnect,
-	.name = "kgsl",
-	.id_table = adreno_input_ids,
-};
+#endif
 
 /*
  * _soft_reset() - Soft reset GPU
@@ -909,9 +895,9 @@ adreno_identify_gpu(struct platform_device *pdev, u32 *chipid)
 }
 
 static const struct of_device_id adreno_match_table[] = {
-	{ .compatible = "qcom,kgsl-3d0", .data = &device_3d0 },
-	{ .compatible = "qcom,kgsl", .data = &device_3d0 },
-	{ .compatible = "qcom,adreno", .data = &device_3d0 },
+	{ .compatible = "qcom,kgsl-3d0" },
+	{ .compatible = "qcom,kgsl" },
+	{ .compatible = "qcom,adreno" },
 	{ },
 };
 
@@ -1042,15 +1028,13 @@ static int adreno_of_parse_legacy_pwrlevels(struct adreno_device *adreno_dev,
 
 		ret = of_property_read_u32(child, "reg", &index);
 		if (ret) {
-			dev_err(device->dev, "%pOF: powerlevel index not found\n",
-				child);
+			dev_err(&device->pdev->dev, "%pOF: powerlevel index not found\n", child);
 			goto out;
 		}
 
 		ret = of_property_read_u32(child, "qcom,gpu-freq", &freq);
 		if (ret) {
-			dev_err(device->dev, "%pOF: Unable to read qcom,gpu-freq\n",
-				child);
+			dev_err(&device->pdev->dev, "%pOF: Unable to read qcom,gpu-freq\n", child);
 			goto out;
 		}
 
@@ -1060,21 +1044,19 @@ static int adreno_of_parse_legacy_pwrlevels(struct adreno_device *adreno_dev,
 
 		ret = of_property_read_u32(child, "qcom,level", &voltage);
 		if (ret) {
-			dev_err(device->dev, "%pOF: Unable to read qcom,level\n",
-				child);
+			dev_err(&device->pdev->dev, "%pOF: Unable to read qcom,level\n", child);
 			goto out;
 		}
 
 		ret = kgsl_of_property_read_ddrtype(child, "qcom,bus-freq",
 			&bus);
 		if (ret) {
-			dev_err(device->dev, "%pOF:Unable to read qcom,bus-freq\n",
-				child);
+			dev_err(&device->pdev->dev, "%pOF:Unable to read qcom,bus-freq\n", child);
 			goto out;
 		}
 
 		if (index >= ARRAY_SIZE(pwr->pwrlevels)) {
-			dev_err(device->dev, "%pOF: Pwrlevel index %d is out of range\n",
+			dev_err(&device->pdev->dev, "%pOF: Pwrlevel index %d is out of range\n",
 				child, index);
 			continue;
 		}
@@ -1215,7 +1197,7 @@ static int adreno_parse_ib_votes(struct kgsl_device *device,
 			;
 
 		if (i == pwr->ddr_table_count) {
-			dev_err(device->dev, "%pOF: bus_freq %u not found in ddr_table\n",
+			dev_err(&device->pdev->dev, "%pOF: bus_freq %u not found in ddr_table\n",
 				child, bus_freq);
 			return -EINVAL;
 		}
@@ -1229,7 +1211,7 @@ static int adreno_parse_ib_votes(struct kgsl_device *device,
 	}
 
 	/* Neither "qcom,bus-freq" nor "opp-peak-kBps" was found */
-	dev_err(device->dev, "%pOF: Missing bus frequency properties\n", child);
+	dev_err(&device->pdev->dev, "%pOF: Missing bus frequency properties\n", child);
 	of_node_put(child);
 	return -EINVAL;
 }
@@ -1247,7 +1229,7 @@ static int adreno_parse_opp_node(struct kgsl_device *device,
 		level->voltage_level = dev_pm_opp_get_required_pstate(opp, 0);
 
 	if (level->voltage_level == U32_MAX) {
-		dev_err(device->dev, "Failed to get valid voltage level from OPP\n");
+		dev_err(&device->pdev->dev, "Failed to get valid voltage level from OPP\n");
 		return -EINVAL;
 	}
 
@@ -1272,7 +1254,8 @@ static int adreno_of_parse_pwrlevels(struct adreno_device *adreno_dev)
 	int ret;
 
 	/* Only handle the core clock for no GMU and RGMU targets */
-	if (is_gmu_wrapper_available() || ADRENO_GPUREV(adreno_dev) == ADRENO_REV_A612) {
+	if (is_gmu_wrapper_available(dev->of_node) ||
+			ADRENO_GPUREV(adreno_dev) == ADRENO_REV_A612) {
 		/*
 		 * This can only be done before devm_pm_opp_of_add_table(), or
 		 * dev_pm_opp_set_config() will WARN_ON()
@@ -1806,11 +1789,64 @@ static const struct kgsl_regmap_ops adreno_regmap_ops = {
 
 static const struct kgsl_functable adreno_functable;
 
+static int adreno_get_reg_base(struct device_node *node, resource_size_t *base)
+{
+	struct resource res;
+	int index, ret;
+
+	index = of_property_match_string(node, "reg-names", "kgsl_3d0_reg_memory");
+	if (index < 0)
+		return index;
+
+	ret = of_address_to_resource(node, index, &res);
+	if (ret)
+		return ret;
+
+	*base = res.start;
+	return 0;
+}
+
+/*
+ * The device index is the number of available GPU nodes whose register base
+ * is lower than the base of this GPU. It only depends on the device tree, so
+ * it stays the same across deferred probes and does not depend on the order
+ * in which the GPUs bind. A single GPU always gets index 0.
+ */
+static int adreno_get_device_index(struct platform_device *pdev)
+{
+	struct device_node *node = pdev->dev.of_node;
+	struct device_node *peer;
+	resource_size_t base, peer_base;
+	int index = 0, ret;
+
+	ret = adreno_get_reg_base(node, &base);
+	if (ret)
+		return ret;
+
+	for_each_matching_node(peer, adreno_match_table) {
+		if (peer == node || !of_device_is_available(peer))
+			continue;
+
+		if (adreno_get_reg_base(peer, &peer_base))
+			continue;
+
+		if (peer_base < base)
+			index++;
+	}
+
+	if (index >= KGSL_DEVICE_MAX) {
+		dev_err(&pdev->dev, "GPU index %d exceeds the maximum of %d GPUs\n",
+			index, KGSL_DEVICE_MAX);
+		return -ENODEV;
+	}
+
+	return index;
+}
+
 static void adreno_setup_device(struct adreno_device *adreno_dev)
 {
 	u32 i;
 
-	adreno_dev->dev.name = "kgsl-3d0";
 	adreno_dev->dev.ftbl = &adreno_functable;
 
 	init_completion(&adreno_dev->dev.hwaccess_gate);
@@ -1856,12 +1892,6 @@ static void adreno_setup_device(struct adreno_device *adreno_dev)
 			ALIGN(adreno_dev->gpucore->gmem_size,
 				adreno_dev->gpucore->uche_gmem_alignment);
 }
-
-static const struct of_device_id adreno_component_match[] = {
-	{ .compatible = "qcom,adreno-gmu" },
-	{ .compatible = "qcom,adreno-rgmu" },
-	{},
-};
 
 static const struct of_device_id adreno_component_match_legacy[] = {
 	{ .compatible = "qcom,gen8-gmu" },
@@ -1965,25 +1995,27 @@ static void validate_pwrlevels(struct kgsl_device *device)
 		struct kgsl_pwrlevel *pwrlevel = &pwr->pwrlevels[i];
 
 		if (pwrlevel->bus_freq >= count) {
-			dev_err(device->dev, "Bus setting for GPU freq %d is out of bounds\n",
+			dev_err(&device->pdev->dev,
+				"Bus setting for GPU freq %d is out of bounds\n",
 				pwrlevel->gpu_freq);
 			pwrlevel->bus_freq = count - 1;
 		}
 
 		if (pwrlevel->bus_max >= count) {
-			dev_err(device->dev, "Bus max for GPU freq %d is out of bounds\n",
+			dev_err(&device->pdev->dev, "Bus max for GPU freq %d is out of bounds\n",
 				pwrlevel->gpu_freq);
 			pwrlevel->bus_max = count - 1;
 		}
 
 		if (pwrlevel->bus_min >= count) {
-			dev_err(device->dev, "Bus min for GPU freq %d is out of bounds\n",
+			dev_err(&device->pdev->dev, "Bus min for GPU freq %d is out of bounds\n",
 				pwrlevel->gpu_freq);
 			pwrlevel->bus_min = count - 1;
 		}
 
 		if (pwrlevel->bus_min > pwrlevel->bus_max) {
-			dev_err(device->dev, "Bus min is bigger than bus max for GPU freq %d\n",
+			dev_err(&device->pdev->dev,
+				"Bus min is bigger than bus max for GPU freq %d\n",
 				pwrlevel->gpu_freq);
 			pwrlevel->bus_min = pwrlevel->bus_max;
 		}
@@ -2101,7 +2133,7 @@ static int adreno_bind_components(struct device *dev)
 	 * Note: with standard DT bindings, there are no components to bind
 	 * for no GMU targets, so skip invoking component_bind_all in this case.
 	 */
-	if (!is_gmu_wrapper_available())
+	if (!is_gmu_wrapper_available(dev->of_node))
 		return component_bind_all(dev, NULL);
 
 	return 0;
@@ -2127,14 +2159,24 @@ int adreno_device_probe(struct platform_device *pdev,
 	device->pdev = pdev;
 	adreno_dev->zap_enabled = adreno_check_zap_enabled(device);
 
+	status = adreno_get_device_index(pdev);
+	if (status < 0)
+		goto err;
+
+	device->id = status;
+	device->name = devm_kasprintf(dev, GFP_KERNEL, "kgsl-3d%d", status);
+	if (!device->name) {
+		status = -ENOMEM;
+		goto err;
+	}
+
 	adreno_update_soc_hw_revision_quirks(adreno_dev, pdev);
 
 	/*
 	 * Add kgsl_3d0_reg_memory and cx_mem/cx_misc region early
 	 * to access softSKU register inside adreno_setup_speedbin().
 	 */
-	status = kgsl_regmap_init(pdev, &device->regmap, "kgsl_3d0_reg_memory",
-		&adreno_regmap_ops, device);
+	status = kgsl_regmap_init(device, "kgsl_3d0_reg_memory", &adreno_regmap_ops);
 	if (status)
 		goto err;
 
@@ -2283,7 +2325,8 @@ int adreno_device_probe(struct platform_device *pdev,
 	 * the developer knows to fix it
 	 */
 
-	if (WARN(!size, "The snapshot size was not specified in the gpucore\n"))
+	if (WARN(!size, "%s: The snapshot size was not specified in the gpucore\n",
+		dev_name(&pdev->dev)))
 		size = SZ_1M;
 
 	kgsl_device_snapshot_probe(device, size);
@@ -2308,13 +2351,19 @@ int adreno_device_probe(struct platform_device *pdev,
 
 	if (!of_property_read_bool(pdev->dev.of_node,
 			"qcom,disable-wake-on-touch")) {
-		adreno_input_handler.private = device;
+		adreno_dev->input_handler.event = adreno_input_event;
+		adreno_dev->input_handler.connect = adreno_input_connect;
+		adreno_dev->input_handler.disconnect = adreno_input_disconnect;
+		adreno_dev->input_handler.name = kgsl_per_device_name(adreno_dev->input_name,
+			sizeof(adreno_dev->input_name), "kgsl", device->id);
+		adreno_dev->input_handler.id_table = adreno_input_ids;
+		adreno_dev->input_handler.private = device;
 		/*
 		 * It isn't fatal if we cannot register the input handler.  Sad,
 		 * perhaps, but not fatal
 		 */
-		if (input_register_handler(&adreno_input_handler)) {
-			adreno_input_handler.private = NULL;
+		if (input_register_handler(&adreno_dev->input_handler)) {
+			adreno_dev->input_handler.private = NULL;
 			dev_err(device->dev,
 				     "Unable to register the input handler\n");
 		}
@@ -2341,6 +2390,7 @@ int adreno_device_probe(struct platform_device *pdev,
 
 err_unbind:
 	component_unbind_all(dev, NULL);
+	kgsl_device_destroy_workqueues(device);
 
 err_remove_llcc:
 	if (!IS_ERR_OR_NULL(adreno_dev->gpu_llc_slice))
@@ -2415,8 +2465,8 @@ static void adreno_unbind(struct device *dev)
 		gpudev->remove(adreno_dev);
 
 #ifdef CONFIG_INPUT
-	if (adreno_input_handler.private)
-		input_unregister_handler(&adreno_input_handler);
+	if (adreno_dev->input_handler.private)
+		input_unregister_handler(&adreno_dev->input_handler);
 #endif
 
 	kgsl_qcom_va_md_unregister(device);
@@ -2441,6 +2491,7 @@ static void adreno_unbind(struct device *dev)
 	kgsl_device_platform_remove(device);
 
 	component_unbind_all(dev, NULL);
+	kgsl_device_destroy_workqueues(device);
 
 	kgsl_bus_close(device);
 	device->pdev = NULL;
@@ -2547,7 +2598,7 @@ static int adreno_pm_suspend(struct device *dev)
 	clear_bit(ADRENO_DEVICE_CX_TIMER_INITIALIZED, &adreno_dev->priv);
 	kgsl_reclaim_close();
 	kthread_flush_worker(device->events_worker);
-	flush_workqueue(kgsl_driver.lockless_workqueue);
+	flush_workqueue(device->lockless_wq);
 
 	return status;
 }
@@ -2739,7 +2790,8 @@ void adreno_active_count_put(struct adreno_device *adreno_dev)
 		return;
 
 	if (WARN(atomic_read(&device->active_cnt) == 0,
-			"Unbalanced get/put calls to KGSL active count\n"))
+			"%s: Unbalanced get/put calls to KGSL active count\n",
+			dev_name(device->dev)))
 		return;
 
 	if (atomic_dec_and_test(&device->active_cnt)) {
@@ -4780,17 +4832,27 @@ static void _release_of(struct device *dev, void *data)
 	of_node_put(data);
 }
 
-static void adreno_add_components(struct device *dev,
-		struct component_match **match, const struct of_device_id *matches)
+static void adreno_add_components(struct device *dev, struct component_match **match)
 {
 	struct device_node *node;
 
 	/*
-	 * Add kgsl-smmu, context banks and gmu as components, if supported.
-	 * Master bind (adreno_bind) will be called only once all added
-	 * components are available.
+	 * Standard binding: the GMU is the only component. Use the "qcom,gmu"
+	 * phandle so that each GPU binds only its own GMU.
 	 */
-	for_each_matching_node(node, matches) {
+	if (of_device_is_compatible(dev->of_node, "qcom,adreno")) {
+		node = of_parse_phandle(dev->of_node, "qcom,gmu", 0);
+		if (node && of_device_is_available(node)) {
+			component_match_add_release(dev, match, _release_of, _compare_of, node);
+		} else {
+			dev_err(dev, "qcom,gmu phandle is missing or the GMU is disabled\n");
+			of_node_put(node);
+		}
+		return;
+	}
+
+	/* Legacy binding supports a single GPU, so scan all nodes */
+	for_each_matching_node(node, adreno_component_match_legacy) {
 		if (!of_device_is_available(node))
 			continue;
 
@@ -4801,31 +4863,27 @@ static void adreno_add_components(struct device *dev,
 static int adreno_probe(struct platform_device *pdev)
 {
 	struct component_match *match = NULL;
-	const struct of_device_id *matches = adreno_component_match_legacy;
 
 	/*
 	 * Let us say there are two devices. One with "qcom,adreno" compatible
 	 * and one with "qcom,kgsl-3d0" or "qcom,kgsl" compatible. In this case
 	 * probe only the device with legacy compatible strings and return
-	 * error for the device with "qcom,adreno". Also choose the match table
-	 * accordingly.
+	 * error for the device with "qcom,adreno".
 	 */
 	if (of_device_is_compatible(pdev->dev.of_node, "qcom,adreno")) {
 		if (kgsl_is_compatible_node_available("qcom,kgsl") ||
 				kgsl_is_compatible_node_available("qcom,kgsl-3d0"))
 			return -ENODEV;
-		matches = adreno_component_match;
 	}
 
 	/*
 	 * With standard DT bindings, there is no component to match
-	 * from adreno_component_match list for no GMU targets. Invoke
-	 * adreno_bind directly in this case.
+	 * for no GMU targets. Invoke adreno_bind directly in this case.
 	 */
-	if (is_gmu_wrapper_available())
+	if (is_gmu_wrapper_available(pdev->dev.of_node))
 		return adreno_bind(&pdev->dev);
 
-	adreno_add_components(&pdev->dev, &match, matches);
+	adreno_add_components(&pdev->dev, &match);
 
 	if (!match)
 		return -ENODEV;
@@ -4837,7 +4895,7 @@ static int adreno_probe(struct platform_device *pdev)
 #if (KERNEL_VERSION(6, 10, 0) <= LINUX_VERSION_CODE)
 static void adreno_remove(struct platform_device *pdev)
 {
-	if (is_gmu_wrapper_available())
+	if (is_gmu_wrapper_available(pdev->dev.of_node))
 		adreno_unbind(&pdev->dev);
 	else
 		component_master_del(&pdev->dev, &adreno_ops);
@@ -4845,7 +4903,7 @@ static void adreno_remove(struct platform_device *pdev)
 #else
 static int adreno_remove(struct platform_device *pdev)
 {
-	if (is_gmu_wrapper_available())
+	if (is_gmu_wrapper_available(pdev->dev.of_node))
 		adreno_unbind(&pdev->dev);
 	else
 		component_master_del(&pdev->dev, &adreno_ops);
@@ -4871,6 +4929,9 @@ static int adreno_secure_pt_hibernate(struct adreno_device *adreno_dev)
 
 	read_lock(&kgsl_driver.proclist_lock);
 	list_for_each_entry(process, &kgsl_driver.process_list, list) {
+		if (process->device != device)
+			continue;
+
 		idr_for_each_entry(&process->mem_idr, entry, id) {
 			memdesc = &entry->memdesc;
 			if (!kgsl_memdesc_is_secured(memdesc) ||
@@ -4942,6 +5003,9 @@ static int adreno_secure_pt_restore(struct adreno_device *adreno_dev)
 
 	read_lock(&kgsl_driver.proclist_lock);
 	list_for_each_entry(process, &kgsl_driver.process_list, list) {
+		if (process->device != device)
+			continue;
+
 		idr_for_each_entry(&process->mem_idr, entry, id) {
 			memdesc = &entry->memdesc;
 			if (!kgsl_memdesc_is_secured(memdesc) ||

@@ -102,8 +102,7 @@ ATTRIBUTE_GROUPS(memtype);
 struct kgsl_mem_entry_attribute {
 	struct kgsl_process_attribute attr;
 	int memtype;
-	ssize_t (*show)(struct kgsl_process_private *priv,
-		int type, char *buf);
+	ssize_t (*show)(struct kgsl_process_shared *shared, int type, char *buf);
 };
 
 static inline struct kgsl_process_attribute *to_process_attr(
@@ -130,57 +129,17 @@ static ssize_t mem_entry_sysfs_show(struct kobject *kobj,
 	struct kgsl_process_attribute *attr, char *buf)
 {
 	struct kgsl_mem_entry_attribute *pattr = to_mem_entry_attr(attr);
-	struct kgsl_process_private *priv =
-		container_of(kobj, struct kgsl_process_private, kobj);
+	struct kgsl_process_shared *shared = container_of(kobj, struct kgsl_process_shared, kobj);
 
-	return pattr->show(priv, pattr->memtype, buf);
+	return pattr->show(shared, pattr->memtype, buf);
 }
 
-struct deferred_work {
-	struct kgsl_process_private *private;
-	struct work_struct work;
-};
-
-static void process_private_deferred_put(struct work_struct *work)
+/* Return the total size of the entries of @priv with the given memtype */
+static u64 process_memtype_size(struct kgsl_process_private *priv, unsigned int memtype)
 {
-	struct deferred_work *free_work =
-		container_of(work, struct deferred_work, work);
-
-	kgsl_process_private_put(free_work->private);
-	kfree(free_work);
-}
-
-static ssize_t memtype_sysfs_show(struct kobject *kobj,
-	struct attribute *attr, char *buf)
-{
-	struct kgsl_process_private *priv;
-	struct kgsl_memtype *memtype;
 	struct kgsl_mem_entry *entry;
 	u64 size = 0;
 	int id = 0;
-	struct deferred_work *work = kzalloc(sizeof(struct deferred_work),
-			GFP_KERNEL);
-
-	if (!work)
-		return -ENOMEM;
-
-	priv = container_of(kobj, struct kgsl_process_private, kobj_memtype);
-	memtype = container_of(attr, struct kgsl_memtype, attr);
-
-	/*
-	 * Take a process refcount here and put it back in a deferred manner.
-	 * This is to avoid a deadlock where we put back last reference of the
-	 * process private (via kgsl_mem_entry_put) here and end up trying to
-	 * remove sysfs kobject while we are still in the middle of reading one
-	 * of the sysfs files.
-	 */
-	if (!kgsl_process_private_get(priv)) {
-		kfree(work);
-		return -ENOENT;
-	}
-
-	work->private = priv;
-	INIT_WORK(&work->work, process_private_deferred_put);
 
 	spin_lock(&priv->mem_lock);
 	for (entry = idr_get_next(&priv->mem_idr, &id); entry;
@@ -195,7 +154,7 @@ static ssize_t memtype_sysfs_show(struct kobject *kobj,
 		memdesc = &entry->memdesc;
 		type = kgsl_memdesc_get_memtype(memdesc);
 
-		if (type == memtype->type)
+		if (type == memtype)
 			size += memdesc->size;
 
 		kgsl_mem_entry_put(entry);
@@ -203,47 +162,15 @@ static ssize_t memtype_sysfs_show(struct kobject *kobj,
 	}
 	spin_unlock(&priv->mem_lock);
 
-	queue_work(kgsl_driver.lockless_workqueue, &work->work);
-
-	return scnprintf(buf, PAGE_SIZE, "%llu\n", size);
+	return size;
 }
 
-static const struct sysfs_ops memtype_sysfs_ops = {
-	.show = memtype_sysfs_show,
-};
-
-static struct kobj_type ktype_memtype = {
-	.sysfs_ops = &memtype_sysfs_ops,
-	.default_groups = memtype_groups,
-};
-
-static ssize_t
-imported_mem_show(struct kgsl_process_private *priv,
-				int type, char *buf)
+/* Return the imported memory of @priv. @unused is there to match the above */
+static u64 process_imported_mem(struct kgsl_process_private *priv, unsigned int unused)
 {
 	struct kgsl_mem_entry *entry;
 	uint64_t imported_mem = 0;
 	int id = 0;
-	struct deferred_work *work = kzalloc(sizeof(struct deferred_work),
-		GFP_KERNEL);
-
-	if (!work)
-		return -ENOMEM;
-
-	/*
-	 * Take a process refcount here and put it back in a deferred manner.
-	 * This is to avoid a deadlock where we put back last reference of the
-	 * process private (via kgsl_mem_entry_put) here and end up trying to
-	 * remove sysfs kobject while we are still in the middle of reading one
-	 * of the sysfs files.
-	 */
-	if (!kgsl_process_private_get(priv)) {
-		kfree(work);
-		return -ENOENT;
-	}
-
-	work->private = priv;
-	INIT_WORK(&work->work, process_private_deferred_put);
 
 	spin_lock(&priv->mem_lock);
 	for (entry = idr_get_next(&priv->mem_idr, &id); entry;
@@ -278,24 +205,75 @@ imported_mem_show(struct kgsl_process_private *priv,
 	}
 	spin_unlock(&priv->mem_lock);
 
-	queue_work(kgsl_driver.lockless_workqueue, &work->work);
+	return imported_mem;
+}
 
-	return scnprintf(buf, PAGE_SIZE, "%llu\n", imported_mem);
+/*
+ * Add up @fn over the process_private structures of the process and print the
+ * result to @buf.
+ */
+static ssize_t process_shared_sum(struct kgsl_process_shared *shared,
+		u64 (*fn)(struct kgsl_process_private *priv, unsigned int arg),
+		unsigned int arg, char *buf)
+{
+	struct kgsl_process_private *privs[KGSL_DEVICE_MAX];
+	u64 val = 0;
+	int i, count;
+
+	/*
+	 * Take a refcount on each process private here and put it back in a
+	 * deferred manner. This is to avoid a deadlock where we put back last
+	 * reference of the process private (via kgsl_mem_entry_put) here and
+	 * end up trying to remove sysfs kobject while we are still in the
+	 * middle of reading one of the sysfs files.
+	 */
+	count = kgsl_process_private_get_all(shared, privs);
+	if (!count)
+		return -ENOENT;
+
+	for (i = 0; i < count; i++) {
+		val += fn(privs[i], arg);
+		kgsl_process_private_put_deferred(privs[i]);
+	}
+
+	return scnprintf(buf, PAGE_SIZE, "%llu\n", val);
+}
+
+static ssize_t memtype_sysfs_show(struct kobject *kobj, struct attribute *attr, char *buf)
+{
+	struct kgsl_process_shared *shared =
+		container_of(kobj, struct kgsl_process_shared, kobj_memtype);
+	struct kgsl_memtype *memtype = container_of(attr, struct kgsl_memtype, attr);
+
+	return process_shared_sum(shared, process_memtype_size, memtype->type, buf);
+}
+
+static const struct sysfs_ops memtype_sysfs_ops = {
+	.show = memtype_sysfs_show,
+};
+
+static struct kobj_type ktype_memtype = {
+	.sysfs_ops = &memtype_sysfs_ops,
+	.default_groups = memtype_groups,
+};
+
+static ssize_t
+imported_mem_show(struct kgsl_process_shared *shared, int type, char *buf)
+{
+	return process_shared_sum(shared, process_imported_mem, 0, buf);
 }
 
 static ssize_t
-gpumem_mapped_show(struct kgsl_process_private *priv,
-				int type, char *buf)
+gpumem_mapped_show(struct kgsl_process_shared *shared, int type, char *buf)
 {
-	return scnprintf(buf, PAGE_SIZE, "%lld\n",
-			atomic64_read(&priv->gpumem_mapped));
+	return scnprintf(buf, PAGE_SIZE, "%lld\n", atomic64_read(&shared->gpumem_mapped));
 }
 
 static ssize_t
-gpumem_unmapped_show(struct kgsl_process_private *priv, int type, char *buf)
+gpumem_unmapped_show(struct kgsl_process_shared *shared, int type, char *buf)
 {
-	u64 gpumem_total = atomic64_read(&priv->stats[type].cur);
-	u64 gpumem_mapped = atomic64_read(&priv->gpumem_mapped);
+	u64 gpumem_total = atomic64_read(&shared->stats[type].cur);
+	u64 gpumem_mapped = atomic64_read(&shared->gpumem_mapped);
 
 	if (gpumem_mapped > gpumem_total)
 		return -EIO;
@@ -309,10 +287,9 @@ gpumem_unmapped_show(struct kgsl_process_private *priv, int type, char *buf)
  */
 
 static ssize_t
-mem_entry_show(struct kgsl_process_private *priv, int type, char *buf)
+mem_entry_show(struct kgsl_process_shared *shared, int type, char *buf)
 {
-	return scnprintf(buf, PAGE_SIZE, "%lld\n",
-			atomic64_read(&priv->stats[type].cur));
+	return scnprintf(buf, PAGE_SIZE, "%lld\n", atomic64_read(&shared->stats[type].cur));
 }
 
 /**
@@ -321,9 +298,9 @@ mem_entry_show(struct kgsl_process_private *priv, int type, char *buf)
  */
 
 static ssize_t
-mem_entry_max_show(struct kgsl_process_private *priv, int type, char *buf)
+mem_entry_max_show(struct kgsl_process_shared *shared, int type, char *buf)
 {
-	return scnprintf(buf, PAGE_SIZE, "%llu\n", priv->stats[type].max);
+	return scnprintf(buf, PAGE_SIZE, "%llu\n", shared->stats[type].max);
 }
 
 static ssize_t process_sysfs_show(struct kobject *kobj,
@@ -405,29 +382,38 @@ static struct device_attribute dev_attr_page_reclaim_per_call = {
  * kgsl_process_init_sysfs() - Initialize and create sysfs files for a process
  *
  * @device: Pointer to kgsl device struct
- * @private: Pointer to the structure for the process
+ * @shared: The kgsl_process_shared of the process
+ * @pid: PID of the process
  *
- * kgsl_process_init_sysfs() is called at the time of creating the
- * process struct when a process opens the kgsl device for the first time.
+ * kgsl_process_init_sysfs() is called when the kgsl_process_shared of a
+ * process is created, when the process opens a kgsl device for the first time.
  * This function creates the sysfs files for the process.
  */
 void kgsl_process_init_sysfs(struct kgsl_device *device,
-		struct kgsl_process_private *private)
+		struct kgsl_process_shared *shared, pid_t pid)
 {
-	if (kobject_init_and_add(&private->kobj, &process_ktype,
-		kgsl_driver.prockobj, "%d", pid_nr(private->pid))) {
-		dev_err(device->dev, "Unable to add sysfs for process %d\n",
-			pid_nr(private->pid));
+	if (kobject_init_and_add(&shared->kobj, &process_ktype, kgsl_driver.prockobj, "%d", pid)) {
+		dev_err(device->dev, "Unable to add sysfs for process %d\n", pid);
 		return;
 	}
 
-	kgsl_reclaim_proc_sysfs_init(private);
+	kgsl_reclaim_proc_sysfs_init(shared);
 
-	if (kobject_init_and_add(&private->kobj_memtype, &ktype_memtype,
-		&private->kobj, "memtype")) {
-		dev_err(device->dev, "Unable to add memtype sysfs for process %d\n",
-			pid_nr(private->pid));
+	if (kobject_init_and_add(&shared->kobj_memtype, &ktype_memtype, &shared->kobj, "memtype")) {
+		dev_err(device->dev, "Unable to add memtype sysfs for process %d\n", pid);
 	}
+}
+
+/**
+ * kgsl_process_uninit_sysfs() - Remove the sysfs files of a process
+ * @shared: The kgsl_process_shared of the process
+ *
+ * Remove the sysfs files that kgsl_process_init_sysfs() created.
+ */
+void kgsl_process_uninit_sysfs(struct kgsl_process_shared *shared)
+{
+	kobject_put(&shared->kobj_memtype);
+	kobject_put(&shared->kobj);
 }
 
 static ssize_t memstat_show(struct device *dev,
@@ -1426,9 +1412,9 @@ static int _kgsl_alloc_pages(struct kgsl_memdesc *memdesc,
 		else if (ret <= 0) {
 			int i;
 
-			/* if OOM, retry once after flushing lockless_workqueue */
+			/* if OOM, retry once after flushing the lockless workqueue */
 			if (ret == -ENOMEM && !memwq_flush_done) {
-				flush_workqueue(kgsl_driver.lockless_workqueue);
+				kgsl_flush_lockless_workqueues();
 				memwq_flush_done = true;
 				continue;
 			}

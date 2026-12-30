@@ -543,7 +543,7 @@ static void kgsl_device_snapshot_atomic(struct kgsl_device *device)
 		return;
 
 	if (WARN(!kgsl_state_is_awake(device),
-		"snapshot: device is powered off\n"))
+		"%s: snapshot: device is powered off\n", dev_name(device->dev)))
 		return;
 
 	if (device->snapshot_memory_atomic.ptr)
@@ -647,7 +647,7 @@ void kgsl_device_snapshot(struct kgsl_device *device,
 	}
 
 	if (WARN(!kgsl_state_is_awake(device),
-		"snapshot: device is powered off\n"))
+		"%s: snapshot: device is powered off\n", dev_name(device->dev)))
 		return;
 
 	/* increment the hang count for good book keeping */
@@ -735,7 +735,7 @@ void kgsl_device_snapshot(struct kgsl_device *device,
 	if (device->force_panic)
 		kgsl_snapshot_save_frozen_objs(&snapshot->work);
 	else
-		kgsl_schedule_work(&snapshot->work);
+		kgsl_device_schedule_work(device, &snapshot->work);
 }
 
 /* An attribute for showing snapshot details */

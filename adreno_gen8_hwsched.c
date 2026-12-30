@@ -171,8 +171,7 @@ static void _get_hw_fence_entries(struct adreno_device *adreno_dev)
 	 * The return value is ignored as it does not need to be returned to the caller.
 	 * Any errors are logged within the VRB set API if a failure occurs.
 	 */
-	gmu_core_set_vrb_register(device->gmu_core.vrb,
-			VRB_HW_FENCE_SHADOW_NUM_ENTRIES, shadow_num_entries);
+	gmu_core_set_vrb_register(device, VRB_HW_FENCE_SHADOW_NUM_ENTRIES, shadow_num_entries);
 }
 
 void gen8_hwsched_soccp_vote(struct adreno_device *adreno_dev, bool pwr_on)
@@ -217,13 +216,13 @@ static void gen8_hwsched_set_ctxt_record_vrb(struct adreno_device *adreno_dev)
 		return;
 
 	/* Populate context record sizes in VRB */
-	gmu_core_set_vrb_register(device->gmu_core.vrb, VRB_CTXRECORD_TOTAL_SZ,
+	gmu_core_set_vrb_register(device, VRB_CTXRECORD_TOTAL_SZ,
 		adreno_dev->total_ctxt_record_sz >> 10);
-	gmu_core_set_vrb_register(device->gmu_core.vrb, VRB_CTXRECORD_GMEM_SZ,
+	gmu_core_set_vrb_register(device, VRB_CTXRECORD_GMEM_SZ,
 		adreno_gmem_size(adreno_dev) >> 10);
 
 	/* Populate size of AQE context record */
-	gmu_core_set_vrb_register(device->gmu_core.vrb, VRB_CTXRECORD_AQE_SZ,
+	gmu_core_set_vrb_register(device, VRB_CTXRECORD_AQE_SZ,
 		adreno_dev->aqe_ctxt_record_sz >> 10);
 }
 
@@ -346,7 +345,7 @@ static int gen8_hwsched_gmu_first_boot(struct adreno_device *adreno_dev)
 
 	if (adreno_dev->gmu_ab &&
 		gen8_hwsched_hfi_get_value(adreno_dev, HFI_VALUE_GMU_AB_VOTE, 0) == 1 &&
-		!WARN_ONCE(!adreno_dev->gpucore->num_ddr_channels,
+		!dev_WARN_ONCE(device->dev, !adreno_dev->gpucore->num_ddr_channels,
 			"Number of DDR channel is not specified in gpu core")) {
 		set_bit(ADRENO_DEVICE_GMU_AB, &adreno_dev->priv);
 	} else {
@@ -510,10 +509,10 @@ static void gen8_scm_gpu_tsense_suspend(struct adreno_device *adreno_dev)
 		return;
 
 	/*
-	 * Schedule on the lockless workqueue instead of the kgsl workqueue
-	 * to avoid deadlocks with the device mutex
+	 * Schedule on the device lockless workqueue instead of the device
+	 * workqueue to avoid deadlocks with the device mutex
 	 */
-	queue_work(kgsl_driver.lockless_workqueue, &gen8_dev->tsense_work);
+	queue_work(KGSL_DEVICE(adreno_dev)->lockless_wq, &gen8_dev->tsense_work);
 }
 
 static int gen8_hwsched_notify_slumber(struct adreno_device *adreno_dev)
@@ -700,7 +699,7 @@ static void hwsched_idle_timer(struct timer_list *t)
 	struct kgsl_device *device = container_of(t, struct kgsl_device,
 					idle_timer);
 
-	kgsl_schedule_work(&device->idle_check_ws);
+	kgsl_device_schedule_work(device, &device->idle_check_ws);
 }
 
 static int gen8_gmu_warmboot_init(struct adreno_device *adreno_dev)
@@ -732,7 +731,6 @@ static int gen8_gmu_warmboot_init(struct adreno_device *adreno_dev)
 static int gen8_hwsched_gmu_memory_init(struct adreno_device *adreno_dev)
 {
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
-	struct gmu_core_device *gmu_core = &device->gmu_core;
 
 	int ret;
 	const struct adreno_gen8_core *gen8_core = to_gen8_core(adreno_dev);
@@ -743,7 +741,7 @@ static int gen8_hwsched_gmu_memory_init(struct adreno_device *adreno_dev)
 
 	/* Set the CL infinite timeout VRB override (if declared in gpulist) */
 	if (gen8_core->cl_no_ft_timeout_ms)
-		gmu_core_set_vrb_register(gmu_core->vrb, VRB_CL_NO_FT_TIMEOUT,
+		gmu_core_set_vrb_register(device, VRB_CL_NO_FT_TIMEOUT,
 				gen8_core->cl_no_ft_timeout_ms);
 
 	return 0;
@@ -1329,7 +1327,7 @@ static void gen8_hwsched_pm_resume(struct adreno_device *adreno_dev)
 	struct gen8_gmu_device *gmu = to_gen8_gmu(adreno_dev);
 
 	if (WARN(!test_bit(GMU_PRIV_PM_SUSPEND, &gmu->flags),
-		"resume invoked without a suspend\n"))
+		"%s: resume invoked without a suspend\n", dev_name(KGSL_DEVICE(adreno_dev)->dev)))
 		return;
 
 	adreno_put_gpu_halt(adreno_dev);
@@ -1645,12 +1643,9 @@ ssize_t gen8_hwsched_preempt_info_get(struct adreno_device *adreno_dev, char *bu
 	u32 count = 0, max_size = PAGE_SIZE;
 	int ret;
 
-	ret = gmu_core_get_vrb_register(device->gmu_core.vrb,
-			VRB_PREEMPT_COUNT_L0, &preempt_count_l0);
-	ret |= gmu_core_get_vrb_register(device->gmu_core.vrb,
-			VRB_PREEMPT_COUNT_L1A, &preempt_count_l1a);
-	ret |= gmu_core_get_vrb_register(device->gmu_core.vrb,
-			VRB_PREEMPT_COUNT_L1B, &preempt_count_l1b);
+	ret = gmu_core_get_vrb_register(device, VRB_PREEMPT_COUNT_L0, &preempt_count_l0);
+	ret |= gmu_core_get_vrb_register(device, VRB_PREEMPT_COUNT_L1A, &preempt_count_l1a);
+	ret |= gmu_core_get_vrb_register(device, VRB_PREEMPT_COUNT_L1B, &preempt_count_l1b);
 
 	if (ret)
 		return ret;

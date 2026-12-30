@@ -317,6 +317,11 @@ struct kgsl_device {
 	wait_queue_head_t active_cnt_wq;
 	struct platform_device *pdev;
 	struct dentry *d_debugfs;
+	/**
+	 * @proc_debugfs: The proc directory of the device in debugfs, with a
+	 * directory for each process that uses the device
+	 */
+	struct dentry *proc_debugfs;
 	struct idr context_idr;
 	rwlock_t context_lock;
 
@@ -354,6 +359,13 @@ struct kgsl_device {
 
 	int reset_counter; /* Track how many GPU core resets have occurred */
 	struct kthread_worker *events_worker;
+	/** @wq: Workqueue for work items owned by this device */
+	struct workqueue_struct *wq;
+	/**
+	 * @lockless_wq: Workqueue for work items owned by this device that do
+	 * not take the device mutex
+	 */
+	struct workqueue_struct *lockless_wq;
 
 	/* Number of active contexts seen globally for this device */
 	int active_context_count;
@@ -566,20 +578,45 @@ struct kgsl_dcvs_profile_private {
 };
 
 /**
- * struct kgsl_process_private -  Private structure for a KGSL process (across
- * all devices)
+ * struct kgsl_process_shared - State of a KGSL process that is not tied to a
+ * device
+ * @refs: Number of process_private structures that use this object, changed
+ * under kgsl_driver.process_mutex
+ * @kobj: kobject for the proc/<pid> sysfs directory
+ * @kobj_memtype: kobject for the proc/<pid>/memtype sysfs directory
+ * @stats: Memory allocation statistics of the process
+ * @gpumem_mapped: KGSL memory of the process mapped in its address space
+ * @state: Reclaim state of the process, KGSL_PROC_STATE
+ *
+ * There is one of these for each process that has KGSL open. The sysfs files
+ * of the process live here so that they keep a single proc/<pid> directory,
+ * and the statistics here are kept for the process as a whole.
+ */
+struct kgsl_process_shared {
+	refcount_t refs;
+	struct kobject kobj;
+	struct kobject kobj_memtype;
+	struct {
+		atomic64_t cur;
+		uint64_t max;
+	} stats[KGSL_MEM_ENTRY_MAX];
+	atomic64_t gpumem_mapped;
+	unsigned long state;
+};
+
+/**
+ * struct kgsl_process_private -  Private structure for a KGSL process (per
+ * device)
  * @priv: Internal flags, use KGSL_PROCESS_* values
  * @pid: Identification structure for the task owner of the process
+ * @device: Pointer to the kgsl_device this process_private belongs to
  * @comm: task name of the process
  * @mm: mm_struct of the opening process, used to prevent other mm mmap
  * @mem_lock: Spinlock to protect the process memory lists
  * @refcount: kref object for reference counting the process
  * @idr: Iterator for assigning IDs to memory allocations
  * @pagetable: Pointer to the pagetable owned by this process
- * @kobj: Pointer to a kobj for the sysfs directory for this process
  * @debug_root: Pointer to the debugfs root for this process
- * @stats: Memory allocation statistics for this process
- * @gpumem_mapped: KGSL memory mapped in the process address space
  * @syncsource_idr: sync sources created by this process
  * @syncsource_lock: Spinlock to protect the syncsource idr
  * @fd_count: Counter for the number of FDs for this process
@@ -590,6 +627,7 @@ struct kgsl_dcvs_profile_private {
 struct kgsl_process_private {
 	unsigned long priv;
 	struct pid *pid;
+	struct kgsl_device *device;
 	char comm[TASK_COMM_LEN];
 	struct mm_struct *mm;
 	spinlock_t mem_lock;
@@ -598,13 +636,9 @@ struct kgsl_process_private {
 	struct kgsl_pagetable *pagetable;
 	struct list_head list;
 	struct list_head reclaim_list;
-	struct kobject kobj;
 	struct dentry *debug_root;
-	struct {
-		atomic64_t cur;
-		uint64_t max;
-	} stats[KGSL_MEM_ENTRY_MAX];
-	atomic64_t gpumem_mapped;
+	/** @shared: State of the process that is not tied to a device */
+	struct kgsl_process_shared *shared;
 	struct idr syncsource_idr;
 	spinlock_t syncsource_lock;
 	int fd_count;
@@ -612,7 +646,7 @@ struct kgsl_process_private {
 	spinlock_t ctxt_count_lock;
 	atomic64_t frame_count;
 	/**
-	 * @state: state consisting KGSL_PROC_STATE and KGSL_PROC_PINNED_STATE
+	 * @state: state consisting KGSL_PROC_PINNED_STATE
 	 */
 	unsigned long state;
 	/**
@@ -634,11 +668,6 @@ struct kgsl_process_private {
 	 */
 	atomic_t cmd_count;
 	/**
-	 * @kobj_memtype: Pointer to a kobj for memtype sysfs directory for this
-	 * process
-	 */
-	struct kobject kobj_memtype;
-	/**
 	 * @private_mutex: Mutex lock to protect kgsl_process_private
 	 */
 	struct mutex private_mutex;
@@ -654,6 +683,8 @@ struct kgsl_process_private {
 	u32 pf_type_counts[KGSL_IOMMU_PAGEFAULT_TYPES];
 	/** @profile: Container for the DCVS profile */
 	struct kgsl_dcvs_profile_private profile;
+	/** @deferred_destroy_ws: Work struct used to destroy process in a deferred manner */
+	struct work_struct deferred_destroy_ws;
 };
 
 struct kgsl_device_private {
@@ -793,6 +824,16 @@ static inline void kgsl_start_idle_timer(struct kgsl_device *device)
 	mod_timer(&device->idle_timer, device->idle_jiffies);
 }
 
+/**
+ * kgsl_device_schedule_work() - Schedule a work item on the device workqueue
+ * @device: KGSL device that owns the work item
+ * @work: work item to schedule
+ */
+static inline void kgsl_device_schedule_work(struct kgsl_device *device, struct work_struct *work)
+{
+	queue_work(device->wq, work);
+}
+
 int kgsl_readtimestamp(struct kgsl_device *device, void *priv,
 		enum kgsl_timestamp_type type, unsigned int *timestamp);
 
@@ -800,6 +841,19 @@ bool kgsl_check_timestamp(struct kgsl_device *device,
 		struct kgsl_context *context, unsigned int timestamp);
 
 int kgsl_device_platform_probe(struct kgsl_device *device);
+
+/**
+ * kgsl_flush_lockless_workqueues() - Flush the lockless workqueue of every device
+ */
+void kgsl_flush_lockless_workqueues(void);
+
+/**
+ * kgsl_device_destroy_workqueues() - Destroy the workqueues of a device
+ * @device: KGSL device
+ *
+ * Called last, after the components are unbound.
+ */
+void kgsl_device_destroy_workqueues(struct kgsl_device *device);
 
 void kgsl_device_platform_remove(struct kgsl_device *device);
 
@@ -1090,8 +1144,11 @@ static inline int kgsl_process_private_get(struct kgsl_process_private *process)
 
 void kgsl_process_private_put(struct kgsl_process_private *private);
 
+void kgsl_process_private_put_deferred(struct kgsl_process_private *private);
 
 struct kgsl_process_private *kgsl_process_private_find(pid_t pid);
+int kgsl_process_private_get_all(struct kgsl_process_shared *shared,
+		struct kgsl_process_private **privs);
 
 /*
  * A helper macro to print out "not enough memory functions" - this

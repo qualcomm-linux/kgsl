@@ -575,7 +575,7 @@ static int a6xx_rgmu_load_firmware(struct adreno_device *adreno_dev)
 	if (rgmu->fw_hostptr)
 		return 0;
 
-	ret = adreno_request_firmware(&fw, a6xx_core->gmufw_name,
+	ret = adreno_request_firmware(adreno_dev, &fw, a6xx_core->gmufw_name,
 			&rgmu->pdev->dev, true);
 	if (ret)
 		return ret;
@@ -892,7 +892,7 @@ static void rgmu_idle_timer(struct timer_list *t)
 	struct kgsl_device *device = container_of(t, struct kgsl_device,
 					idle_timer);
 
-	kgsl_schedule_work(&device->idle_check_ws);
+	kgsl_device_schedule_work(device, &device->idle_check_ws);
 }
 
 static int a6xx_boot(struct adreno_device *adreno_dev)
@@ -1220,7 +1220,7 @@ static void a6xx_rgmu_pm_resume(struct adreno_device *adreno_dev)
 	struct a6xx_rgmu_device *rgmu = to_a6xx_rgmu(adreno_dev);
 
 	if (WARN(!test_bit(RGMU_PRIV_PM_SUSPEND, &rgmu->flags),
-		"resume invoked without a suspend\n"))
+		"%s: resume invoked without a suspend\n", dev_name(device->dev)))
 		return;
 
 	adreno_put_gpu_halt(adreno_dev);

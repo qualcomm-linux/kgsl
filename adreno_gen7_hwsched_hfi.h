@@ -70,6 +70,12 @@ struct gen7_hwsched_hfi {
 	struct list_head detached_hw_fence_list;
 	/** @defer_hw_fence_work: The work structure to send deferred hardware fences to GMU */
 	struct kthread_work defer_hw_fence_work;
+	/** @hw_fence_ack: Pending command to wait for hardware fence ack from GMU */
+	struct pending_cmd hw_fence_ack;
+	/** @dqs: Dispatch queue info per RB level */
+	struct dq_info dqs[KGSL_PRIORITY_MAX_RB_LEVELS];
+	/** @dqs_lpac: Dispatch queue info per RB level when LPAC is enabled */
+	struct dq_info dqs_lpac[KGSL_PRIORITY_MAX_RB_LEVELS + 1];
 };
 
 struct kgsl_drawobj_cmd;

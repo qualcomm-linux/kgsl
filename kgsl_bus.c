@@ -237,7 +237,7 @@ done:
 	pwr->icc_path = of_icc_get(&pdev->dev, NULL);
 
 	if (IS_ERR(pwr->icc_path) && !gmu_core_scales_bandwidth(device)) {
-		WARN(1, "The CPU has no way to set the GPU bus levels\n");
+		dev_WARN(&pdev->dev, "The CPU has no way to set the GPU bus levels\n");
 
 		kfree(pwr->ddr_table);
 		pwr->ddr_table = NULL;

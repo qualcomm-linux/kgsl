@@ -36,13 +36,16 @@ static void kgsl_destroy_pagetable(struct kref *kref)
 }
 
 struct kgsl_pagetable *
-kgsl_get_pagetable(unsigned long name)
+kgsl_get_pagetable(struct kgsl_mmu *mmu, unsigned long name)
 {
 	struct kgsl_pagetable *pt, *ret = NULL;
 	unsigned long flags;
 
 	spin_lock_irqsave(&kgsl_driver.ptlock, flags);
 	list_for_each_entry(pt, &kgsl_driver.pagetable_list, list) {
+		if (pt->mmu != mmu)
+			continue;
+
 		if (name == pt->name && kref_get_unless_zero(&pt->refcount)) {
 			ret = pt;
 			break;
@@ -53,18 +56,37 @@ kgsl_get_pagetable(unsigned long name)
 	return ret;
 }
 
-static struct kgsl_pagetable *
-_get_pt_from_kobj(struct kobject *kobj)
+/*
+ * The pagetables/<name> sysfs directory. Pagetables with the same name on
+ * different devices, such as the global and secure pagetables, share one
+ * directory, and its files show the sum of the pagetables that use it.
+ * kgsl_mmu_pagetable_add() adds a pagetable to it before any mapping is made
+ * in the pagetable, and kgsl_mmu_detach_pagetable() removes it after the
+ * last one.
+ */
+struct kgsl_pt_sysfs {
+	/** @node: Entry in kgsl_pt_sysfs_list */
+	struct list_head node;
+	/** @kobj: kobject for the directory. Its release frees this struct */
+	struct kobject kobj;
+	/** @name: Name of the pagetables */
+	u32 name;
+	/** @refs: Number of pagetables using this, under kgsl_pt_sysfs_lock */
+	int refs;
+	/** @entries: Number of buffers mapped in the pagetables */
+	atomic_t entries;
+	/** @mapped: Bytes mapped in the pagetables */
+	atomic_long_t mapped;
+	/** @max_mapped: The highest value of @mapped */
+	atomic_long_t max_mapped;
+};
+
+static LIST_HEAD(kgsl_pt_sysfs_list);
+static DEFINE_MUTEX(kgsl_pt_sysfs_lock);
+
+static struct kgsl_pt_sysfs *to_pt_sysfs(struct kobject *kobj)
 {
-	unsigned int ptname;
-
-	if (!kobj)
-		return NULL;
-
-	if (kstrtou32(kobj->name, 0, &ptname))
-		return NULL;
-
-	return kgsl_get_pagetable(ptname);
+	return container_of(kobj, struct kgsl_pt_sysfs, kobj);
 }
 
 static ssize_t
@@ -72,19 +94,7 @@ sysfs_show_entries(struct kobject *kobj,
 		   struct kobj_attribute *attr,
 		   char *buf)
 {
-	struct kgsl_pagetable *pt;
-	int ret = 0;
-
-	pt = _get_pt_from_kobj(kobj);
-
-	if (pt) {
-		unsigned int val = atomic_read(&pt->stats.entries);
-
-		ret += scnprintf(buf, PAGE_SIZE, "%d\n", val);
-	}
-
-	kref_put(&pt->refcount, kgsl_destroy_pagetable);
-	return ret;
+	return scnprintf(buf, PAGE_SIZE, "%d\n", atomic_read(&to_pt_sysfs(kobj)->entries));
 }
 
 static ssize_t
@@ -92,19 +102,8 @@ sysfs_show_mapped(struct kobject *kobj,
 		  struct kobj_attribute *attr,
 		  char *buf)
 {
-	struct kgsl_pagetable *pt;
-	int ret = 0;
-
-	pt = _get_pt_from_kobj(kobj);
-
-	if (pt) {
-		uint64_t val = atomic_long_read(&pt->stats.mapped);
-
-		ret += scnprintf(buf, PAGE_SIZE, "%llu\n", val);
-	}
-
-	kref_put(&pt->refcount, kgsl_destroy_pagetable);
-	return ret;
+	return scnprintf(buf, PAGE_SIZE, "%llu\n",
+			(u64)atomic_long_read(&to_pt_sysfs(kobj)->mapped));
 }
 
 static ssize_t
@@ -112,19 +111,8 @@ sysfs_show_max_mapped(struct kobject *kobj,
 		      struct kobj_attribute *attr,
 		      char *buf)
 {
-	struct kgsl_pagetable *pt;
-	int ret = 0;
-
-	pt = _get_pt_from_kobj(kobj);
-
-	if (pt) {
-		uint64_t val = atomic_long_read(&pt->stats.max_mapped);
-
-		ret += scnprintf(buf, PAGE_SIZE, "%llu\n", val);
-	}
-
-	kref_put(&pt->refcount, kgsl_destroy_pagetable);
-	return ret;
+	return scnprintf(buf, PAGE_SIZE, "%llu\n",
+			(u64)atomic_long_read(&to_pt_sysfs(kobj)->max_mapped));
 }
 
 static struct kobj_attribute attr_entries = {
@@ -151,44 +139,106 @@ static struct attribute *pagetable_attrs[] = {
 	&attr_max_mapped.attr,
 	NULL,
 };
+ATTRIBUTE_GROUPS(pagetable);
 
-static struct attribute_group pagetable_attr_group = {
-	.attrs = pagetable_attrs,
+static void kgsl_pt_sysfs_release(struct kobject *kobj)
+{
+	kfree(to_pt_sysfs(kobj));
+}
+
+static struct kobj_type kgsl_pt_sysfs_ktype = {
+	.sysfs_ops = &kobj_sysfs_ops,
+	.release = kgsl_pt_sysfs_release,
+	.default_groups = pagetable_groups,
 };
+
+/* Account @entries buffers of @size bytes in total mapped in @pt */
+static void pt_stats_add(struct kgsl_pagetable *pt, int entries, u64 size)
+{
+	struct kgsl_pt_sysfs *sysfs = pt->sysfs;
+
+	atomic_add(entries, &pt->stats.entries);
+	KGSL_STATS_ADD(size, &pt->stats.mapped, &pt->stats.max_mapped);
+
+	if (sysfs) {
+		atomic_add(entries, &sysfs->entries);
+		KGSL_STATS_ADD(size, &sysfs->mapped, &sysfs->max_mapped);
+	}
+}
+
+/* Account @entries buffers of @size bytes in total unmapped from @pt */
+static void pt_stats_sub(struct kgsl_pagetable *pt, int entries, u64 size)
+{
+	struct kgsl_pt_sysfs *sysfs = pt->sysfs;
+
+	atomic_sub(entries, &pt->stats.entries);
+	atomic_long_sub(size, &pt->stats.mapped);
+
+	if (sysfs) {
+		atomic_sub(entries, &sysfs->entries);
+		atomic_long_sub(size, &sysfs->mapped);
+	}
+}
 
 static void
 pagetable_remove_sysfs_objects(struct kgsl_pagetable *pagetable)
 {
-	if (pagetable->kobj)
-		sysfs_remove_group(pagetable->kobj,
-				   &pagetable_attr_group);
+	struct kgsl_pt_sysfs *sysfs;
 
-	kobject_put(pagetable->kobj);
-	pagetable->kobj = NULL;
+	mutex_lock(&kgsl_pt_sysfs_lock);
+
+	sysfs = pagetable->sysfs;
+	if (!sysfs)
+		goto out;
+
+	pagetable->sysfs = NULL;
+
+	/* Take out what is still mapped in the pagetable */
+	atomic_sub(atomic_read(&pagetable->stats.entries), &sysfs->entries);
+	atomic_long_sub(atomic_long_read(&pagetable->stats.mapped), &sysfs->mapped);
+
+	if (!--sysfs->refs) {
+		list_del(&sysfs->node);
+		kobject_put(&sysfs->kobj);
+	}
+out:
+	mutex_unlock(&kgsl_pt_sysfs_lock);
 }
 
 static int
 pagetable_add_sysfs_objects(struct kgsl_pagetable *pagetable)
 {
-	char ptname[16];
-	int ret = -ENOMEM;
+	struct kgsl_pt_sysfs *sysfs;
+	int ret = 0;
 
-	snprintf(ptname, sizeof(ptname), "%d", pagetable->name);
-	pagetable->kobj = kobject_create_and_add(ptname,
-						 kgsl_driver.ptkobj);
-	if (pagetable->kobj == NULL)
-		goto err;
+	mutex_lock(&kgsl_pt_sysfs_lock);
 
-	ret = sysfs_create_group(pagetable->kobj, &pagetable_attr_group);
-
-err:
-	if (ret) {
-		if (pagetable->kobj)
-			kobject_put(pagetable->kobj);
-
-		pagetable->kobj = NULL;
+	list_for_each_entry(sysfs, &kgsl_pt_sysfs_list, node) {
+		if (sysfs->name == pagetable->name)
+			goto found;
 	}
 
+	sysfs = kzalloc(sizeof(*sysfs), GFP_KERNEL);
+	if (!sysfs) {
+		ret = -ENOMEM;
+		goto out;
+	}
+
+	sysfs->name = pagetable->name;
+
+	ret = kobject_init_and_add(&sysfs->kobj, &kgsl_pt_sysfs_ktype,
+			kgsl_driver.ptkobj, "%u", pagetable->name);
+	if (ret) {
+		kobject_put(&sysfs->kobj);
+		goto out;
+	}
+
+	list_add(&sysfs->node, &kgsl_pt_sysfs_list);
+found:
+	sysfs->refs++;
+	pagetable->sysfs = sysfs;
+out:
+	mutex_unlock(&kgsl_pt_sysfs_lock);
 	return ret;
 }
 
@@ -232,6 +282,9 @@ kgsl_mmu_log_fault_addr(struct kgsl_mmu *mmu, u64 pt_base,
 
 	spin_lock(&kgsl_driver.ptlock);
 	list_for_each_entry(pt, &kgsl_driver.pagetable_list, list) {
+		if (pt->mmu != mmu)
+			continue;
+
 		if (kgsl_mmu_pagetable_get_ttbr0(pt) == MMU_SW_PT_BASE(pt_base)) {
 			if ((addr & ~(PAGE_SIZE-1)) == pt->fault_addr) {
 				ret = 1;
@@ -350,9 +403,7 @@ kgsl_mmu_map(struct kgsl_pagetable *pagetable,
 		if (ret)
 			return ret;
 
-		atomic_inc(&pagetable->stats.entries);
-		KGSL_STATS_ADD(size, &pagetable->stats.mapped,
-				&pagetable->stats.max_mapped);
+		pt_stats_add(pagetable, 1, size);
 		kgsl_mmu_trace_gpu_mem_pagetable(pagetable);
 
 		if (!kgsl_memdesc_is_global(memdesc)
@@ -386,8 +437,7 @@ int kgsl_mmu_map_child(struct kgsl_pagetable *pt,
 		if (ret)
 			return ret;
 
-		KGSL_STATS_ADD(length, &pt->stats.mapped,
-				&pt->stats.max_mapped);
+		pt_stats_add(pt, 0, length);
 	}
 
 	return 0;
@@ -411,8 +461,7 @@ int kgsl_mmu_map_zero_page_to_range(struct kgsl_pagetable *pt,
 		if (ret)
 			return ret;
 
-		KGSL_STATS_ADD(length, &pt->stats.mapped,
-				&pt->stats.max_mapped);
+		pt_stats_add(pt, 0, length);
 	}
 
 	return 0;
@@ -461,8 +510,7 @@ kgsl_mmu_unmap(struct kgsl_pagetable *pagetable,
 		if (ret)
 			return ret;
 
-		atomic_dec(&pagetable->stats.entries);
-		atomic_long_sub(size, &pagetable->stats.mapped);
+		pt_stats_sub(pagetable, 1, size);
 		kgsl_mmu_trace_gpu_mem_pagetable(pagetable);
 
 		if (!kgsl_memdesc_is_global(memdesc)) {
@@ -490,7 +538,7 @@ kgsl_mmu_unmap_range(struct kgsl_pagetable *pagetable,
 			offset, length);
 
 		if (!ret)
-			atomic_long_sub(length, &pagetable->stats.mapped);
+			pt_stats_sub(pagetable, 0, length);
 	}
 
 	return ret;
@@ -595,7 +643,7 @@ static struct kgsl_pagetable *nommu_getpagetable(struct kgsl_mmu *mmu,
 	struct kgsl_pagetable *pagetable;
 	struct kgsl_global_memdesc *md;
 
-	pagetable = kgsl_get_pagetable(KGSL_MMU_GLOBAL_PT);
+	pagetable = kgsl_get_pagetable(mmu, KGSL_MMU_GLOBAL_PT);
 
 	if (pagetable == NULL) {
 		pagetable = kzalloc(sizeof(*pagetable), GFP_KERNEL);

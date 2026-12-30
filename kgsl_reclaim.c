@@ -218,7 +218,7 @@ static void kgsl_reclaim_foreground_work(struct work_struct *work)
 	struct kgsl_process_private *process =
 		container_of(work, struct kgsl_process_private, fg_work);
 
-	if (test_bit(KGSL_PROC_STATE, &process->state))
+	if (test_bit(KGSL_PROC_STATE, &process->shared->state))
 		kgsl_reclaim_to_pinned_state(process);
 	kgsl_process_private_put(process);
 }
@@ -274,8 +274,8 @@ static u32 kgsl_shmem_mem_entry_migrate(struct mm_struct *mm, struct kgsl_mem_en
 	for (i = 0; i < memdesc->page_count; i++) {
 		ret = kgsl_alloc_shmem_page(memdesc, shmem_filp, &page_size, &pages[i], NULL, i);
 		if (ret <= 0) {
-			pr_err_ratelimited(
-				"kgsl: Failed to alloc shmem page process %d entry %d offset %d\n",
+			dev_err_ratelimited(entry->priv->device->dev,
+				"Failed to alloc shmem page process %d entry %d offset %d\n",
 				pid_nr(entry->priv->pid), entry->id, i);
 			goto cleanup_shmem;
 		}
@@ -284,7 +284,8 @@ static u32 kgsl_shmem_mem_entry_migrate(struct mm_struct *mm, struct kgsl_mem_en
 	/* Unmap the memdesc from the mmu */
 	ret = kgsl_mmu_unmap(memdesc->pagetable, memdesc);
 	if (ret) {
-		pr_err_ratelimited("kgsl: Failed to unmap process %d entry %d\n",
+		dev_err_ratelimited(entry->priv->device->dev,
+				"Failed to unmap process %d entry %d\n",
 				pid_nr(entry->priv->pid), entry->id);
 		kill_pid(entry->priv->pid, SIGKILL, 1);
 		goto cleanup_shmem;
@@ -339,8 +340,9 @@ static u32 kgsl_shmem_mem_entry_migrate(struct mm_struct *mm, struct kgsl_mem_en
 	/* Map the new pages to the mmu */
 	ret = kgsl_mmu_map(memdesc->pagetable, memdesc);
 	if (ret) {
-		pr_err_ratelimited("kgsl: Failed to map process %d entry %d\n",
-					pid_nr(entry->priv->pid), entry->id);
+		dev_err_ratelimited(entry->priv->device->dev,
+				"Failed to map process %d entry %d\n",
+				pid_nr(entry->priv->pid), entry->id);
 		kill_pid(entry->priv->pid, SIGKILL, 1);
 	}
 
@@ -438,7 +440,7 @@ static void kgsl_background_work(struct work_struct *work)
 	struct kgsl_process_private *process =
 		container_of(work, struct kgsl_process_private, bg_work);
 
-	if (!test_bit(KGSL_PROC_STATE, &process->state))
+	if (!test_bit(KGSL_PROC_STATE, &process->shared->state))
 		kgsl_shmem_migrate(process);
 	kgsl_process_private_put(process);
 }
@@ -451,27 +453,39 @@ static void kgsl_background_work(struct work_struct *work)
 static ssize_t kgsl_proc_state_show(struct kobject *kobj,
 		struct kgsl_process_attribute *attr, char *buf)
 {
-	struct kgsl_process_private *process =
-		container_of(kobj, struct kgsl_process_private, kobj);
+	struct kgsl_process_shared *shared = container_of(kobj, struct kgsl_process_shared, kobj);
 
-	if (test_bit(KGSL_PROC_STATE, &process->state))
+	if (test_bit(KGSL_PROC_STATE, &shared->state))
 		return scnprintf(buf, PAGE_SIZE, "foreground\n");
 	else
 		return scnprintf(buf, PAGE_SIZE, "background\n");
 }
 
+/*
+ * Pin back the reclaimed memory of each process struct of the process. Each
+ * fg_work puts the reference taken for it.
+ */
+static void kgsl_reclaim_proc_foreground(struct kgsl_process_shared *shared)
+{
+	struct kgsl_process_private *privs[KGSL_DEVICE_MAX];
+	int i, count;
+
+	count = kgsl_process_private_get_all(shared, privs);
+
+	for (i = 0; i < count; i++)
+		kgsl_schedule_work(&privs[i]->fg_work);
+}
+
 static ssize_t kgsl_proc_state_store(struct kobject *kobj,
 	struct kgsl_process_attribute *attr, const char *buf, ssize_t count)
 {
-	struct kgsl_process_private *process =
-		container_of(kobj, struct kgsl_process_private, kobj);
+	struct kgsl_process_shared *shared = container_of(kobj, struct kgsl_process_shared, kobj);
 
 	if (sysfs_streq(buf, "foreground")) {
-		if (!test_and_set_bit(KGSL_PROC_STATE, &process->state) &&
-			kgsl_process_private_get(process))
-			kgsl_schedule_work(&process->fg_work);
+		if (!test_and_set_bit(KGSL_PROC_STATE, &shared->state))
+			kgsl_reclaim_proc_foreground(shared);
 	} else if (sysfs_streq(buf, "background")) {
-		clear_bit(KGSL_PROC_STATE, &process->state);
+		clear_bit(KGSL_PROC_STATE, &shared->state);
 	} else
 		return -EINVAL;
 
@@ -481,11 +495,18 @@ static ssize_t kgsl_proc_state_store(struct kobject *kobj,
 static ssize_t gpumem_reclaimed_show(struct kobject *kobj,
 		struct kgsl_process_attribute *attr, char *buf)
 {
-	struct kgsl_process_private *process =
-		container_of(kobj, struct kgsl_process_private, kobj);
+	struct kgsl_process_shared *shared = container_of(kobj, struct kgsl_process_shared, kobj);
+	struct kgsl_process_private *p;
+	u64 pages = 0;
 
-	return scnprintf(buf, PAGE_SIZE, "%d\n",
-		atomic_read(&process->unpinned_page_count) << PAGE_SHIFT);
+	read_lock(&kgsl_driver.proclist_lock);
+	list_for_each_entry(p, &kgsl_driver.process_list, list) {
+		if (p->shared == shared)
+			pages += atomic_read(&p->unpinned_page_count);
+	}
+	read_unlock(&kgsl_driver.proclist_lock);
+
+	return scnprintf(buf, PAGE_SIZE, "%llu\n", pages << PAGE_SHIFT);
 }
 
 PROCESS_ATTR(state, 0644, kgsl_proc_state_show, kgsl_proc_state_store);
@@ -497,9 +518,9 @@ static const struct attribute *proc_reclaim_attrs[] = {
 	NULL,
 };
 
-void kgsl_reclaim_proc_sysfs_init(struct kgsl_process_private *process)
+void kgsl_reclaim_proc_sysfs_init(struct kgsl_process_shared *shared)
 {
-	WARN_ON(sysfs_create_files(&process->kobj, proc_reclaim_attrs));
+	WARN_ON(sysfs_create_files(&shared->kobj, proc_reclaim_attrs));
 }
 
 ssize_t kgsl_proc_max_reclaim_limit_store(struct device *dev,
@@ -558,7 +579,7 @@ static u32 kgsl_reclaim_process(struct kgsl_process_private *process,
 			break;
 
 		/* Abort reclaim if process foreground hint is received. */
-		if (test_bit(KGSL_PROC_STATE, &process->state))
+		if (test_bit(KGSL_PROC_STATE, &process->shared->state))
 			break;
 
 		valid_entry = NULL;
@@ -635,7 +656,7 @@ static void kgsl_reclaim_background_work(struct work_struct *work)
 	INIT_LIST_HEAD(&kgsl_reclaim_process_list);
 	read_lock(&kgsl_driver.proclist_lock);
 	list_for_each_entry(process, &kgsl_driver.process_list, list) {
-		if (test_bit(KGSL_PROC_STATE, &process->state) ||
+		if (test_bit(KGSL_PROC_STATE, &process->shared->state) ||
 				!kgsl_process_private_get(process))
 			continue;
 
@@ -687,7 +708,7 @@ kgsl_reclaim_shrink_count_objects(struct shrinker *shrinker,
 
 	read_lock(&kgsl_driver.proclist_lock);
 	list_for_each_entry(process, &kgsl_driver.process_list, list) {
-		if (!test_bit(KGSL_PROC_STATE, &process->state))
+		if (!test_bit(KGSL_PROC_STATE, &process->shared->state))
 			count_reclaimable += kgsl_reclaim_max_page_limit -
 				atomic_read(&process->unpinned_page_count);
 	}
@@ -701,8 +722,12 @@ void kgsl_reclaim_proc_private_init(struct kgsl_process_private *process)
 	mutex_init(&process->reclaim_lock);
 	INIT_WORK(&process->fg_work, kgsl_reclaim_foreground_work);
 	set_bit(KGSL_PROC_PINNED_STATE, &process->state);
-	set_bit(KGSL_PROC_STATE, &process->state);
 	atomic_set(&process->unpinned_page_count, 0);
+}
+
+void kgsl_reclaim_proc_shared_init(struct kgsl_process_shared *shared)
+{
+	set_bit(KGSL_PROC_STATE, &shared->state);
 }
 
 #if (KERNEL_VERSION(6, 7, 0) <= LINUX_VERSION_CODE)

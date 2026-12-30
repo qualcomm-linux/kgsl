@@ -34,7 +34,7 @@
 #define ARC_VOTE_SET(pri, sec, vlvl) \
 	((((vlvl) & 0xFFFF) << 16) | (((sec) & 0xFF) << 8) | ((pri) & 0xFF))
 
-static struct gmu_vma_entry a6xx_gmu_vma_legacy[] = {
+static const struct gmu_vma_entry a6xx_gmu_vma_legacy[] = {
 	[GMU_ITCM] = {
 			.start = 0x00000,
 			.size = SZ_16K
@@ -60,7 +60,7 @@ static struct gmu_vma_entry a6xx_gmu_vma_legacy[] = {
 		},
 };
 
-static struct gmu_vma_entry a6xx_gmu_vma[] = {
+static const struct gmu_vma_entry a6xx_gmu_vma[] = {
 	[GMU_ITCM] = {
 			.start = 0x00000000,
 			.size = SZ_16K
@@ -939,7 +939,7 @@ int a6xx_gmu_oob_set(struct kgsl_device *device,
 		if (req == oob_perfcntr)
 			gmu->num_oob_perfcntr--;
 		ret = -ETIMEDOUT;
-		WARN(1, "OOB request %s timed out\n", oob_to_str(req));
+		dev_WARN(device->dev, "OOB request %s timed out\n", oob_to_str(req));
 		gmu_core_fault_snapshot(device, GMU_FAULT_OOB_SET);
 		trigger_reset_recovery(adreno_dev, req);
 	}
@@ -1681,7 +1681,7 @@ int a6xx_gmu_parse_fw(struct adreno_device *adreno_dev)
 		if (a6xx_core->gmufw_name == NULL)
 			return -EINVAL;
 
-		ret = adreno_request_firmware(&gmu->fw_image, a6xx_core->gmufw_name,
+		ret = adreno_request_firmware(adreno_dev, &gmu->fw_image, a6xx_core->gmufw_name,
 				gmu_pdev_dev, true);
 		if (ret)
 			return ret;
@@ -2688,7 +2688,8 @@ int a6xx_gmu_probe(struct kgsl_device *device,
 	u64 freq = a6xx_core->gmu_hub_clk_freq;
 	struct device *dev = &pdev->dev;
 	struct resource *res;
-	int ret;
+	const struct gmu_vma_entry *vma_template;
+	int ret, num_vmas;
 
 	adreno_dev->gmu_hub_clk_freq = freq ? freq : 150000000;
 
@@ -2739,12 +2740,21 @@ int a6xx_gmu_probe(struct kgsl_device *device,
 		goto error;
 
 	if (adreno_is_a650_family(adreno_dev)) {
-		device->gmu_core.vma = a6xx_gmu_vma;
-		device->gmu_core.num_vmas = ARRAY_SIZE(a6xx_gmu_vma);
+		vma_template = a6xx_gmu_vma;
+		num_vmas = ARRAY_SIZE(a6xx_gmu_vma);
 	} else {
-		device->gmu_core.vma = a6xx_gmu_vma_legacy;
-		device->gmu_core.num_vmas = ARRAY_SIZE(a6xx_gmu_vma_legacy);
+		vma_template = a6xx_gmu_vma_legacy;
+		num_vmas = ARRAY_SIZE(a6xx_gmu_vma_legacy);
 	}
+
+	/* Allocate a per-device copy of the GMU VMA layout */
+	device->gmu_core.vma = devm_kmemdup(&pdev->dev, vma_template,
+			num_vmas * sizeof(*vma_template), GFP_KERNEL);
+	if (!device->gmu_core.vma) {
+		ret = -ENOMEM;
+		goto error;
+	}
+	device->gmu_core.num_vmas = num_vmas;
 
 	/* Map and reserve GMU CSRs registers */
 	ret = a6xx_gmu_reg_probe(adreno_dev);
@@ -3013,7 +3023,7 @@ static void gmu_idle_timer(struct timer_list *t)
 	struct kgsl_device *device = container_of(t, struct kgsl_device,
 					idle_timer);
 
-	kgsl_schedule_work(&device->idle_check_ws);
+	kgsl_device_schedule_work(device, &device->idle_check_ws);
 }
 
 static int a6xx_boot(struct adreno_device *adreno_dev)
@@ -3362,7 +3372,7 @@ static void a6xx_gmu_pm_resume(struct adreno_device *adreno_dev)
 	struct a6xx_gmu_device *gmu = to_a6xx_gmu(adreno_dev);
 
 	if (WARN(!test_bit(GMU_PRIV_PM_SUSPEND, &gmu->flags),
-		"resume invoked without a suspend\n"))
+		"%s: resume invoked without a suspend\n", dev_name(device->dev)))
 		return;
 
 	adreno_put_gpu_halt(adreno_dev);

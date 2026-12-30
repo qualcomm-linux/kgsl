@@ -251,7 +251,7 @@ static int gen7_hwsched_gmu_first_boot(struct adreno_device *adreno_dev)
 
 	if (adreno_dev->gmu_ab &&
 		gen7_hwsched_hfi_get_value(adreno_dev, HFI_VALUE_GMU_AB_VOTE) == 1 &&
-		!WARN_ONCE(!adreno_dev->gpucore->num_ddr_channels,
+		!dev_WARN_ONCE(device->dev, !adreno_dev->gpucore->num_ddr_channels,
 			"Number of DDR channel is not specified in gpu core")) {
 		set_bit(ADRENO_DEVICE_GMU_AB, &adreno_dev->priv);
 	} else {
@@ -545,7 +545,7 @@ static void hwsched_idle_timer(struct timer_list *t)
 	struct kgsl_device *device = container_of(t, struct kgsl_device,
 					idle_timer);
 
-	kgsl_schedule_work(&device->idle_check_ws);
+	kgsl_device_schedule_work(device, &device->idle_check_ws);
 }
 
 static int gen7_gmu_warmboot_init(struct adreno_device *adreno_dev)
@@ -1175,7 +1175,7 @@ static void gen7_hwsched_pm_resume(struct adreno_device *adreno_dev)
 	struct gen7_gmu_device *gmu = to_gen7_gmu(adreno_dev);
 
 	if (WARN(!test_bit(GMU_PRIV_PM_SUSPEND, &gmu->flags),
-		"resume invoked without a suspend\n"))
+		"%s: resume invoked without a suspend\n", dev_name(KGSL_DEVICE(adreno_dev)->dev)))
 		return;
 
 	adreno_put_gpu_halt(adreno_dev);

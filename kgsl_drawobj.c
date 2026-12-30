@@ -335,7 +335,7 @@ static void drawobj_sync_timeline_fence_callback(struct dma_fence *f,
 	 * removing the fence
 	 */
 	if (drawobj_sync_expire(event->device, event))
-		queue_work(kgsl_driver.lockless_workqueue, &event->work);
+		queue_work(event->device->lockless_wq, &event->work);
 }
 
 static void syncobj_destroy(struct kgsl_drawobj *drawobj)

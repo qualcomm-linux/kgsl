@@ -850,23 +850,23 @@ void gmu_core_dev_force_first_boot(struct kgsl_device *device);
 
 /**
  * gmu_core_set_vrb_register - set vrb register value at specified index
- * @vrb: GMU virtual register bank memory
+ * @device: KGSL device whose GMU virtual register bank (VRB) is used
  * @index: vrb index to write the value
  * @val: value to be writen into vrb
  *
  * Return: Negative error on failure and zero on success.
  */
-int gmu_core_set_vrb_register(struct kgsl_memdesc *vrb, u32 index, u32 val);
+int gmu_core_set_vrb_register(struct kgsl_device *device, u32 index, u32 val);
 
 /**
  * gmu_core_get_vrb_register - get vrb register value at specified index
- * @vrb: GMU virtual register bank memory
+ * @device: KGSL device whose GMU virtual register bank (VRB) is used
  * @index: vrb index to write the value
  * @val: Pointer to update the data after reading from vrb
  *
  * Return: Negative error on failure and zero on success.
  */
-int gmu_core_get_vrb_register(struct kgsl_memdesc *vrb, u32 index, u32 *val);
+int gmu_core_get_vrb_register(struct kgsl_device *device, u32 index, u32 *val);
 
 /**
  * gmu_core_process_trace_data - Process gmu trace buffer data writes to default linux trace buffer
@@ -1012,17 +1012,21 @@ int gmu_core_hwsched_memory_init(struct kgsl_device *device);
 
 
 /**
- * get_gmu_wrapper_pdev() - Get the GMU wrapper platform device
+ * get_gmu_wrapper_pdev() - Get the GMU wrapper platform device of a GPU
+ * @node: GPU device node
  *
- * Return: pointer to the GMU wrapper pdev if found, NULL otherwise.
+ * Return: pointer to the GMU wrapper pdev referenced by the "qcom,gmu" phandle
+ * of @node if found, NULL otherwise.
  */
-struct platform_device *get_gmu_wrapper_pdev(void);
+struct platform_device *get_gmu_wrapper_pdev(struct device_node *node);
 
 /**
- * is_gmu_wrapper_available() - Check for the GMU wrapper device
+ * is_gmu_wrapper_available() - Check for the GMU wrapper device of a GPU
+ * @node: GPU device node
  *
- * Returns: true if GMU wrapper device exists and available in the DT, false otherwise.
+ * Returns: true if the "qcom,gmu" phandle of @node points to an available GMU
+ * wrapper device, false otherwise.
  */
-bool is_gmu_wrapper_available(void);
+bool is_gmu_wrapper_available(struct device_node *node);
 
 #endif /* __KGSL_GMU_CORE_H */

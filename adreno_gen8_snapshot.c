@@ -5,6 +5,7 @@
  */
 
 #include "adreno.h"
+#include "adreno_gen8.h"
 #include "adreno_gen8_0_0_snapshot.h"
 #include "adreno_gen8_1_0_snapshot.h"
 #include "adreno_gen8_10_0_snapshot.h"
@@ -14,15 +15,6 @@
 #include "adreno_gen8_9_0_snapshot.h"
 #include "adreno_gen8_11_0_snapshot.h"
 #include "adreno_snapshot.h"
-
-static struct kgsl_memdesc *gen8_capturescript;
-static struct kgsl_memdesc *gen8_crashdump_registers;
-static u32 *gen8_cd_reg_end;
-static const struct gen8_snapshot_block_list *gen8_snapshot_block_list;
-static bool gen8_crashdump_timedout;
-
-/* Starting kernel virtual address for QDSS TMC register block */
-static void __iomem *tmc_virt;
 
 const struct gen8_snapshot_block_list gen8_0_0_snapshot_block_list = {
 	.pre_crashdumper_regs = gen8_0_0_ahb_registers,
@@ -316,11 +308,11 @@ static u32 CD_READ(u64 *ptr, u32 offset, u32 size, u64 target)
 	return 2;
 }
 
-static void CD_FINISH(u64 *ptr, u32 offset)
+static void CD_FINISH(struct gen8_device *gen8_dev, u64 *ptr, u32 offset)
 {
-	gen8_cd_reg_end = gen8_crashdump_registers->hostptr + offset;
-	*gen8_cd_reg_end = CD_REG_END;
-	ptr[0] = gen8_crashdump_registers->gpuaddr + offset;
+	gen8_dev->cd_reg_end = gen8_dev->crashdump_registers->hostptr + offset;
+	*gen8_dev->cd_reg_end = CD_REG_END;
+	ptr[0] = gen8_dev->crashdump_registers->gpuaddr + offset;
 	ptr[1] = FIELD_PREP(GENMASK(63, 44), GEN8_CP_CRASH_DUMP_STATUS) | BIT(0);
 	ptr[2] = 0;
 	ptr[3] = 0;
@@ -328,16 +320,19 @@ static void CD_FINISH(u64 *ptr, u32 offset)
 
 static bool CD_SCRIPT_CHECK(struct kgsl_device *device)
 {
+	struct gen8_device *gen8_dev = to_gen8_device(ADRENO_DEVICE(device));
+
 	return (adreno_smmu_is_stalled(ADRENO_DEVICE(device)) ||
 		(kgsl_mmu_ctx_terminated_on_fault(&device->mmu)) ||
 		(!device->snapshot_crashdumper) ||
-		IS_ERR_OR_NULL(gen8_capturescript) ||
-		IS_ERR_OR_NULL(gen8_crashdump_registers) ||
-		gen8_crashdump_timedout);
+		IS_ERR_OR_NULL(gen8_dev->capturescript) ||
+		IS_ERR_OR_NULL(gen8_dev->crashdump_registers) ||
+		gen8_dev->crashdump_timedout);
 }
 
 static bool _gen8_do_crashdump(struct kgsl_device *device)
 {
+	struct gen8_device *gen8_dev = to_gen8_device(ADRENO_DEVICE(device));
 	u32 reg = 0;
 	ktime_t timeout;
 
@@ -345,9 +340,9 @@ static bool _gen8_do_crashdump(struct kgsl_device *device)
 		return false;
 
 	kgsl_regwrite(device, GEN8_CP_CRASH_DUMP_SCRIPT_BASE_LO,
-			lower_32_bits(gen8_capturescript->gpuaddr));
+			lower_32_bits(gen8_dev->capturescript->gpuaddr));
 	kgsl_regwrite(device, GEN8_CP_CRASH_DUMP_SCRIPT_BASE_HI,
-			upper_32_bits(gen8_capturescript->gpuaddr));
+			upper_32_bits(gen8_dev->capturescript->gpuaddr));
 	kgsl_regwrite(device, GEN8_CP_CRASH_DUMP_CNTL, 1);
 
 	timeout = ktime_add_ms(ktime_get(), CP_CRASH_DUMPER_TIMEOUT);
@@ -357,7 +352,7 @@ static bool _gen8_do_crashdump(struct kgsl_device *device)
 	for (;;) {
 		/* make sure we're reading the latest value */
 		rmb();
-		if ((*gen8_cd_reg_end) != CD_REG_END)
+		if ((*gen8_dev->cd_reg_end) != CD_REG_END)
 			break;
 		if (ktime_compare(ktime_get(), timeout) > 0)
 			break;
@@ -377,16 +372,16 @@ static bool _gen8_do_crashdump(struct kgsl_device *device)
 
 	kgsl_regwrite(device, GEN8_CP_CRASH_DUMP_CNTL, 0);
 
-	if (WARN(!(reg & 0x2), "Crashdumper timed out\n")) {
+	if (WARN(!(reg & 0x2), "%s: Crashdumper timed out\n", dev_name(device->dev))) {
 		/*
 		 * Gen7 crash dumper script is broken down into multiple chunks
 		 * and script will be invoked multiple times to capture snapshot
 		 * of different sections of GPU. If crashdumper fails once, it is
-		 * highly likely it will fail subsequently as well. Hence update
-		 * gen8_crashdump_timedout variable to avoid running crashdumper
+		 * highly likely it will fail subsequently as well. Hence set
+		 * gen8_dev->crashdump_timedout to avoid running crashdumper
 		 * after it fails once.
 		 */
-		gen8_crashdump_timedout = true;
+		gen8_dev->crashdump_timedout = true;
 		return false;
 	}
 
@@ -446,6 +441,7 @@ size_t gen8_legacy_snapshot_registers(struct kgsl_device *device,
 static size_t gen8_snapshot_registers(struct kgsl_device *device, u8 *buf,
 		size_t remain, void *priv)
 {
+	struct gen8_device *gen8_dev = to_gen8_device(ADRENO_DEVICE(device));
 	struct gen8_reg_list_info *info = (struct gen8_reg_list_info *)priv;
 	const u32 *ptr = info->regs->regs;
 	struct kgsl_snapshot_mvc_regs_v3 *header =
@@ -468,7 +464,7 @@ static size_t gen8_snapshot_registers(struct kgsl_device *device, u8 *buf,
 	header->usptp_id = UINT_MAX;
 	header->slice_id = HEADER_SLICE_ID(info->regs->slice_region, info->slice_id);
 
-	src = gen8_crashdump_registers->hostptr + info->offset;
+	src = gen8_dev->crashdump_registers->hostptr + info->offset;
 
 	for (ptr = info->regs->regs; ptr[0] != UINT_MAX; ptr += 2) {
 		cnt = REG_COUNT(ptr);
@@ -532,6 +528,7 @@ static size_t gen8_legacy_snapshot_shader(struct kgsl_device *device,
 static size_t gen8_snapshot_shader_memory(struct kgsl_device *device,
 		u8 *buf, size_t remain, void *priv)
 {
+	struct gen8_device *gen8_dev = to_gen8_device(ADRENO_DEVICE(device));
 	struct kgsl_snapshot_shader_v3 *header =
 		(struct kgsl_snapshot_shader_v3 *) buf;
 	struct gen8_shader_block_info *info = (struct gen8_shader_block_info *) priv;
@@ -552,8 +549,7 @@ static size_t gen8_snapshot_shader_memory(struct kgsl_device *device,
 	header->ctxt_id = 1;
 	header->size = block->size;
 
-	memcpy(data, gen8_crashdump_registers->hostptr + info->offset,
-			(block->size << 2));
+	memcpy(data, gen8_dev->crashdump_registers->hostptr + info->offset, (block->size << 2));
 
 	return (sizeof(*header) + (block->size << 2));
 }
@@ -585,6 +581,7 @@ static u32 qdss_regread(void __iomem *regbase, u32 offsetbytes)
 static size_t gen8_snapshot_dump_indexed_regs(struct kgsl_device *device,
 	u8 *buf, size_t remain, void *priv)
 {
+	struct gen8_device *gen8_dev = to_gen8_device(ADRENO_DEVICE(device));
 	struct kgsl_snapshot_indexed_registers_v2 *iregs = priv;
 	struct kgsl_snapshot_indexed_regs_v2 *header =
 		(struct kgsl_snapshot_indexed_regs_v2 *)buf;
@@ -597,7 +594,7 @@ static size_t gen8_snapshot_dump_indexed_regs(struct kgsl_device *device,
 	 * Therefore, maximum registers that can be read in single CD iteration is:
 	 * (size - (6 * sizeof(u64))) / (4 * sizeof(u64))
 	 */
-	u32 max_cd_regs = (gen8_capturescript->size - (6 * sizeof(u64))) / (4 * sizeof(u64));
+	u32 max_cd_regs = (gen8_dev->capturescript->size - (6 * sizeof(u64))) / (4 * sizeof(u64));
 	u64 *ptr;
 
 	if (remain < ((iregs->count * 4) + sizeof(*header))) {
@@ -617,7 +614,7 @@ static size_t gen8_snapshot_dump_indexed_regs(struct kgsl_device *device,
 		u64 offset = 0;
 
 		/* Build the crash script */
-		ptr = gen8_capturescript->hostptr;
+		ptr = gen8_dev->capturescript->hostptr;
 
 		ptr += CD_WRITE(ptr, GEN8_CP_APERTURE_CNTL_CD, GEN8_CP_APERTURE_REG_VAL
 			((iregs->slice_id == UINT_MAX) ? 0 : iregs->slice_id, iregs->pipe_id,
@@ -627,12 +624,12 @@ static size_t gen8_snapshot_dump_indexed_regs(struct kgsl_device *device,
 			/* Write the address register */
 			ptr += CD_WRITE(ptr, iregs->index, start + i);
 			ptr += CD_READ(ptr, iregs->data, 1,
-				(gen8_crashdump_registers->gpuaddr + offset));
+				(gen8_dev->crashdump_registers->gpuaddr + offset));
 			offset += sizeof(u32);
 		}
 
 		/* Marker for end of script */
-		CD_FINISH(ptr, offset);
+		CD_FINISH(gen8_dev, ptr, offset);
 
 		/*
 		 * Attempt to execute the CD. If it times out, update the header
@@ -644,7 +641,7 @@ static size_t gen8_snapshot_dump_indexed_regs(struct kgsl_device *device,
 			return ((u8 *)dest - buf);
 		}
 
-		memcpy(dest, gen8_crashdump_registers->hostptr, offset);
+		memcpy(dest, gen8_dev->crashdump_registers->hostptr, offset);
 
 		count -= num_cd_regs;
 		start += num_cd_regs;
@@ -659,6 +656,7 @@ static bool gen8_snapshot_indexed_registers(struct kgsl_device *device,
 		u32 index, u32 data, u32 start, u32 count,
 		u32 pipe_id, u32 slice_id)
 {
+	struct gen8_device *gen8_dev = to_gen8_device(ADRENO_DEVICE(device));
 	struct kgsl_snapshot_indexed_registers_v2 iregs;
 
 	if (CD_SCRIPT_CHECK(device)) {
@@ -680,7 +678,7 @@ static bool gen8_snapshot_indexed_registers(struct kgsl_device *device,
 	kgsl_snapshot_add_section(device, KGSL_SNAPSHOT_SECTION_INDEXED_REGS_V2,
 		snapshot, gen8_snapshot_dump_indexed_regs, &iregs);
 
-	return !gen8_crashdump_timedout;
+	return !gen8_dev->crashdump_timedout;
 }
 
 static size_t gen8_snapshot_trace_buffer_gfx_trace(struct kgsl_device *device,
@@ -754,31 +752,31 @@ static size_t gen8_snapshot_trace_buffer_etb(struct kgsl_device *device,
 	struct gen8_trace_buffer_info *info = (struct gen8_trace_buffer_info *) priv;
 
 	/* Unlock ETB buffer */
-	qdss_regwrite(tmc_virt, QDSS_AOSS_APB_TMC_LAR, 0xC5ACCE55);
+	qdss_regwrite(info->tmc_virt, QDSS_AOSS_APB_TMC_LAR, 0xC5ACCE55);
 
 	/* Make sure unlock goes through before proceeding further */
 	mb();
 
 	/* Flush the QDSS pipeline to ensure completion of pending write to buffer */
-	val = qdss_regread(tmc_virt, QDSS_AOSS_APB_TMC_FFCR);
-	qdss_regwrite(tmc_virt, QDSS_AOSS_APB_TMC_FFCR, val | 0x40);
+	val = qdss_regread(info->tmc_virt, QDSS_AOSS_APB_TMC_FFCR);
+	qdss_regwrite(info->tmc_virt, QDSS_AOSS_APB_TMC_FFCR, val | 0x40);
 
 	/* Make sure pipeline is flushed before we get read and write pointers */
 	mb();
 
 	/* Disable ETB */
-	qdss_regwrite(tmc_virt, QDSS_AOSS_APB_TMC_CTRL, 0);
+	qdss_regwrite(info->tmc_virt, QDSS_AOSS_APB_TMC_CTRL, 0);
 
 	/* Set to circular mode */
-	qdss_regwrite(tmc_virt, QDSS_AOSS_APB_TMC_MODE, 0);
+	qdss_regwrite(info->tmc_virt, QDSS_AOSS_APB_TMC_MODE, 0);
 
 	/* Ensure buffer is set to circular mode before accessing it */
 	mb();
 
 	/* Size of buffer is specified in register TMC_RSZ */
-	count = qdss_regread(tmc_virt, QDSS_AOSS_APB_TMC_RSZ) << 2;
-	read_ptr = qdss_regread(tmc_virt, QDSS_AOSS_APB_TMC_RRP);
-	write_ptr = qdss_regread(tmc_virt, QDSS_AOSS_APB_TMC_RWP);
+	count = qdss_regread(info->tmc_virt, QDSS_AOSS_APB_TMC_RSZ) << 2;
+	read_ptr = qdss_regread(info->tmc_virt, QDSS_AOSS_APB_TMC_RRP);
+	write_ptr = qdss_regread(info->tmc_virt, QDSS_AOSS_APB_TMC_RWP);
 
 	/* ETB buffer if full read_ptr will be equal to write_ptr else write_ptr leads read_ptr */
 	count = (read_ptr == write_ptr) ? count : (write_ptr - read_ptr);
@@ -804,7 +802,7 @@ static size_t gen8_snapshot_trace_buffer_etb(struct kgsl_device *device,
 
 	while (count != 0) {
 		/* This indexed register auto increments index as we read */
-		data[idx++] = qdss_regread(tmc_virt, QDSS_AOSS_APB_TMC_RRD);
+		data[idx++] = qdss_regread(info->tmc_virt, QDSS_AOSS_APB_TMC_RRD);
 		count = count - 4;
 	}
 
@@ -867,9 +865,9 @@ static void gen8_snapshot_trace_buffer(struct kgsl_device *device,
 		goto err_clk_put;
 
 	etr_virt = ioremap(res1->start, resource_size(res1));
-	tmc_virt = ioremap(res2->start, resource_size(res2));
+	info.tmc_virt = ioremap(res2->start, resource_size(res2));
 
-	if (!etr_virt || !tmc_virt)
+	if (!etr_virt || !info.tmc_virt)
 		goto err_unmap;
 
 	/*
@@ -887,7 +885,7 @@ static void gen8_snapshot_trace_buffer(struct kgsl_device *device,
 	info.granularity = FIELD_GET(GENMASK(14, 12), val);
 	info.segment = FIELD_GET(GENMASK(31, 28), val);
 
-	val_tmc_ctrl = qdss_regread(tmc_virt, QDSS_AOSS_APB_TMC_CTRL);
+	val_tmc_ctrl = qdss_regread(info.tmc_virt, QDSS_AOSS_APB_TMC_CTRL);
 
 	/*
 	 * Incase TMC CTRL is 0 and val_cx is non zero dump empty buffer.
@@ -909,11 +907,11 @@ static void gen8_snapshot_trace_buffer(struct kgsl_device *device,
 		if (!val_etr_ctrl && !val_etr1_ctrl)
 			kgsl_snapshot_add_section(device, KGSL_SNAPSHOT_SECTION_TRACE_BUFFER,
 				snapshot, gen8_snapshot_trace_buffer_etb, &info);
-		qdss_regwrite(tmc_virt, QDSS_AOSS_APB_TMC_CTRL, 0);
+		qdss_regwrite(info.tmc_virt, QDSS_AOSS_APB_TMC_CTRL, 0);
 	}
 
 err_unmap:
-	iounmap(tmc_virt);
+	iounmap(info.tmc_virt);
 	iounmap(etr_virt);
 
 err_clk_put:
@@ -981,6 +979,9 @@ static size_t gen8_snapshot_slice_mask(struct kgsl_device *device, u8 *buf,
 static bool gen8_snapshot_shader(struct kgsl_device *device,
 				struct kgsl_snapshot *snapshot)
 {
+	const struct gen8_snapshot_block_list *gen8_snapshot_block_list =
+		to_gen8_core(ADRENO_DEVICE(device))->gen8_snapshot_block_list;
+	struct gen8_device *gen8_dev = to_gen8_device(ADRENO_DEVICE(device));
 	struct gen8_shader_block_info info = {0};
 	u64 *ptr;
 	u32 offset = 0;
@@ -1021,7 +1022,7 @@ crashdumper:
 		struct gen8_shader_block *block = &shader_blocks[i];
 
 		/* Build the crash script */
-		ptr = gen8_capturescript->hostptr;
+		ptr = gen8_dev->capturescript->hostptr;
 		offset = 0;
 
 		FOR_EACH_SLICE(slice, block->slice_region, slice_mask) {
@@ -1036,13 +1037,13 @@ crashdumper:
 					/* Read all the data in one chunk */
 					ptr += CD_READ(ptr, GEN8_SP_AHB_READ_APERTURE,
 						block->size,
-						gen8_crashdump_registers->gpuaddr + offset);
+						gen8_dev->crashdump_registers->gpuaddr + offset);
 					offset += block->size << 2;
 				}
 			}
 		}
 		/* Marker for end of script */
-		CD_FINISH(ptr, offset);
+		CD_FINISH(gen8_dev, ptr, offset);
 
 		/* Try to run the crash dumper and bail if it times out */
 		if (!_gen8_do_crashdump(device))
@@ -1082,6 +1083,8 @@ static void gen8_rmw_aperture(struct kgsl_device *device,
 static bool gen8_snapshot_mempool(struct kgsl_device *device,
 				struct kgsl_snapshot *snapshot)
 {
+	const struct gen8_snapshot_block_list *gen8_snapshot_block_list =
+		to_gen8_core(ADRENO_DEVICE(device))->gen8_snapshot_block_list;
 	struct adreno_device *adreno_dev = ADRENO_DEVICE(device);
 	struct gen8_cp_indexed_reg *cp_indexed_reg;
 	size_t mempool_index_registers_len  = gen8_snapshot_block_list->mempool_index_registers_len;
@@ -1188,6 +1191,7 @@ static size_t gen8_legacy_snapshot_cluster_dbgahb(struct kgsl_device *device,
 static size_t gen8_snapshot_cluster_dbgahb(struct kgsl_device *device, u8 *buf,
 				size_t remain, void *priv)
 {
+	struct gen8_device *gen8_dev = to_gen8_device(ADRENO_DEVICE(device));
 	struct kgsl_snapshot_mvc_regs_v3 *header =
 				(struct kgsl_snapshot_mvc_regs_v3 *)buf;
 	struct gen8_sptp_cluster_registers_info *info =
@@ -1210,7 +1214,7 @@ static size_t gen8_snapshot_cluster_dbgahb(struct kgsl_device *device, u8 *buf,
 	header->usptp_id = info->usptp_id;
 	header->slice_id = HEADER_SLICE_ID(info->cluster->slice_region, info->slice_id);
 
-	src = gen8_crashdump_registers->hostptr + info->offset;
+	src = gen8_dev->crashdump_registers->hostptr + info->offset;
 
 	for (ptr = info->cluster->regs; ptr[0] != UINT_MAX; ptr += 2) {
 		u32 cnt = REG_COUNT(ptr);
@@ -1232,6 +1236,9 @@ static size_t gen8_snapshot_cluster_dbgahb(struct kgsl_device *device, u8 *buf,
 static bool gen8_snapshot_dbgahb_regs(struct kgsl_device *device,
 			struct kgsl_snapshot *snapshot)
 {
+	const struct gen8_snapshot_block_list *gen8_snapshot_block_list =
+		to_gen8_core(ADRENO_DEVICE(device))->gen8_snapshot_block_list;
+	struct gen8_device *gen8_dev = to_gen8_device(ADRENO_DEVICE(device));
 	u32 i, j, sp, usptp, count;
 	u64 *ptr, offset = 0;
 	struct gen8_sptp_cluster_registers_info info = {0};
@@ -1287,7 +1294,7 @@ static bool gen8_snapshot_dbgahb_regs(struct kgsl_device *device,
 					info.offset = offset;
 
 					/* Build the crash script */
-					ptr = gen8_capturescript->hostptr;
+					ptr = gen8_dev->capturescript->hostptr;
 
 					/* Program the aperture */
 					ptr += CD_WRITE(ptr, GEN8_SP_READ_SEL, GEN8_SP_READ_SEL_VAL
@@ -1298,13 +1305,13 @@ static bool gen8_snapshot_dbgahb_regs(struct kgsl_device *device,
 						count = REG_COUNT(regs);
 						ptr += CD_READ(ptr, (GEN8_SP_AHB_READ_APERTURE +
 							regs[0] - cluster->regbase), count,
-							(gen8_crashdump_registers->gpuaddr +
+							(gen8_dev->crashdump_registers->gpuaddr +
 								offset));
 
 						offset += count * sizeof(u32);
 					}
 					/* Marker for end of script */
-					CD_FINISH(ptr, offset);
+					CD_FINISH(gen8_dev, ptr, offset);
 
 					/* Try to run the crash dumper and bail if it times out */
 					if (!_gen8_do_crashdump(device))
@@ -1377,6 +1384,7 @@ static size_t gen8_legacy_snapshot_mvc(struct kgsl_device *device, u8 *buf,
 static size_t gen8_snapshot_mvc(struct kgsl_device *device, u8 *buf,
 				size_t remain, void *priv)
 {
+	struct gen8_device *gen8_dev = to_gen8_device(ADRENO_DEVICE(device));
 	struct kgsl_snapshot_mvc_regs_v3 *header =
 				(struct kgsl_snapshot_mvc_regs_v3 *)buf;
 	struct gen8_cluster_registers_info *info =
@@ -1400,7 +1408,7 @@ static size_t gen8_snapshot_mvc(struct kgsl_device *device, u8 *buf,
 	header->usptp_id = UINT_MAX;
 	header->slice_id = HEADER_SLICE_ID(info->cluster->slice_region, info->slice_id);
 
-	src = gen8_crashdump_registers->hostptr + info->offset;
+	src = gen8_dev->crashdump_registers->hostptr + info->offset;
 
 	for (; ptr[0] != UINT_MAX; ptr += 2) {
 		cnt = REG_COUNT(ptr);
@@ -1424,6 +1432,7 @@ static bool gen8_snapshot_mvc_regs(struct kgsl_device *device,
 				struct gen8_cluster_registers *clusters,
 				size_t num_cluster)
 {
+	struct gen8_device *gen8_dev = to_gen8_device(ADRENO_DEVICE(device));
 	u32 i, j;
 	u64 *ptr, offset = 0;
 	u32 count;
@@ -1464,7 +1473,7 @@ static bool gen8_snapshot_mvc_regs(struct kgsl_device *device,
 			info.offset = offset;
 
 			/* Build the crash script */
-			ptr = gen8_capturescript->hostptr;
+			ptr = gen8_dev->capturescript->hostptr;
 
 			ptr += CD_WRITE(ptr, GEN8_CP_APERTURE_CNTL_CD, GEN8_CP_APERTURE_REG_VAL
 				(j, cluster->pipe_id, cluster->cluster_id, cluster->context_id));
@@ -1476,13 +1485,13 @@ static bool gen8_snapshot_mvc_regs(struct kgsl_device *device,
 				count = REG_COUNT(regs);
 
 				ptr += CD_READ(ptr, regs[0],
-					count, (gen8_crashdump_registers->gpuaddr + offset));
+					count, (gen8_dev->crashdump_registers->gpuaddr + offset));
 
 				offset += count * sizeof(u32);
 			}
 
 			/* Marker for end of script */
-			CD_FINISH(ptr, offset);
+			CD_FINISH(gen8_dev, ptr, offset);
 
 			/* Try to run the crash dumper and bail if it times out */
 			if (!_gen8_do_crashdump(device))
@@ -1760,6 +1769,8 @@ static size_t gen8_snapshot_cx_side_dbgc_debugbus_block(struct kgsl_device *devi
 static void gen8_snapshot_cx_debugbus(struct adreno_device *adreno_dev,
 		struct kgsl_snapshot *snapshot)
 {
+	const struct gen8_snapshot_block_list *gen8_snapshot_block_list =
+		to_gen8_core(adreno_dev)->gen8_snapshot_block_list;
 	u32 i;
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 
@@ -1819,6 +1830,8 @@ static void gen8_snapshot_cx_debugbus(struct adreno_device *adreno_dev,
 static void gen8_snapshot_debugbus(struct adreno_device *adreno_dev,
 		struct kgsl_snapshot *snapshot)
 {
+	const struct gen8_snapshot_block_list *gen8_snapshot_block_list =
+		to_gen8_core(adreno_dev)->gen8_snapshot_block_list;
 	u32 i;
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 
@@ -1886,6 +1899,9 @@ static void gen8_snapshot_debugbus(struct adreno_device *adreno_dev,
 static bool gen8_reglist_snapshot(struct kgsl_device *device,
 					struct kgsl_snapshot *snapshot)
 {
+	const struct gen8_snapshot_block_list *gen8_snapshot_block_list =
+		to_gen8_core(ADRENO_DEVICE(device))->gen8_snapshot_block_list;
+	struct gen8_device *gen8_dev = to_gen8_device(ADRENO_DEVICE(device));
 	u64 *ptr, offset = 0;
 	u32 i, j, r;
 	struct gen8_reg_list *reg_list = gen8_snapshot_block_list->reg_list;
@@ -1915,7 +1931,7 @@ static bool gen8_reglist_snapshot(struct kgsl_device *device,
 			const u32 *regs_ptr = regs->regs;
 
 			/* Build the crash script */
-			ptr = gen8_capturescript->hostptr;
+			ptr = gen8_dev->capturescript->hostptr;
 
 			ptr += CD_WRITE(ptr, GEN8_CP_APERTURE_CNTL_CD, GEN8_CP_APERTURE_REG_VAL
 					(j, 0, 0, 0));
@@ -1929,12 +1945,12 @@ static bool gen8_reglist_snapshot(struct kgsl_device *device,
 			for (; regs_ptr[0] != UINT_MAX; regs_ptr += 2) {
 				r = REG_COUNT(regs_ptr);
 				ptr += CD_READ(ptr, regs_ptr[0], r,
-					(gen8_crashdump_registers->gpuaddr + offset));
+					(gen8_dev->crashdump_registers->gpuaddr + offset));
 				offset += r * sizeof(u32);
 			}
 
 			/* Marker for end of script */
-			CD_FINISH(ptr, offset);
+			CD_FINISH(gen8_dev, ptr, offset);
 
 			/* Try to run the crash dumper and bail if it times out */
 			if (!_gen8_do_crashdump(device))
@@ -1951,6 +1967,7 @@ static bool gen8_reglist_snapshot(struct kgsl_device *device,
 static size_t gen8_snapshot_cx_misc_registers(struct kgsl_device *device, u8 *buf,
 		size_t remain, void *priv)
 {
+	struct gen8_device *gen8_dev = to_gen8_device(ADRENO_DEVICE(device));
 	const u32 *ptr = (u32 *)priv;
 	u32 *src, *data = (unsigned int *)buf;
 	size_t size = adreno_snapshot_regs_count(ptr) * sizeof(u32);
@@ -1960,7 +1977,7 @@ static size_t gen8_snapshot_cx_misc_registers(struct kgsl_device *device, u8 *bu
 		return 0;
 	}
 
-	src = gen8_crashdump_registers->hostptr;
+	src = gen8_dev->crashdump_registers->hostptr;
 
 	for (; ptr[0] != UINT_MAX; ptr += 2) {
 		u32 cnt = REG_COUNT(ptr);
@@ -1983,6 +2000,9 @@ static size_t gen8_snapshot_cx_misc_registers(struct kgsl_device *device, u8 *bu
 static bool gen8_cx_misc_regs_snapshot(struct kgsl_device *device,
 					struct kgsl_snapshot *snapshot)
 {
+	const struct gen8_snapshot_block_list *gen8_snapshot_block_list =
+		to_gen8_core(ADRENO_DEVICE(device))->gen8_snapshot_block_list;
+	struct gen8_device *gen8_dev = to_gen8_device(ADRENO_DEVICE(device));
 	u64 *ptr, offset = 0;
 	const u32 *regs_ptr = (const u32 *)gen8_snapshot_block_list->cx_misc_regs;
 
@@ -1991,18 +2011,18 @@ static bool gen8_cx_misc_regs_snapshot(struct kgsl_device *device,
 		goto legacy_snapshot;
 
 	/* Build the crash script */
-	ptr = (u64 *)gen8_capturescript->hostptr;
+	ptr = (u64 *)gen8_dev->capturescript->hostptr;
 
 	for (; regs_ptr[0] != UINT_MAX; regs_ptr += 2) {
 		u32 r = REG_COUNT(regs_ptr);
 
 		ptr += CD_READ(ptr, regs_ptr[0], r,
-			(gen8_crashdump_registers->gpuaddr + offset));
+			(gen8_dev->crashdump_registers->gpuaddr + offset));
 		offset += r * sizeof(u32);
 	}
 
 	/* Marker for end of script */
-	CD_FINISH(ptr, offset);
+	CD_FINISH(gen8_dev, ptr, offset);
 
 	/* Try to run the crash dumper if it fails return */
 	if (_gen8_do_crashdump(device)) {
@@ -2017,7 +2037,7 @@ legacy_snapshot:
 	regs_ptr = (const u32 *)gen8_snapshot_block_list->cx_misc_regs;
 
 	if (!kgsl_regmap_valid_offset(&device->regmap, regs_ptr[0])) {
-		WARN_ONCE(1, "cx_misc registers are not defined in device tree");
+		dev_WARN_ONCE(device->dev, 1, "cx_misc registers are not defined in device tree");
 		return true;
 	}
 
@@ -2030,11 +2050,11 @@ legacy_snapshot:
 void gen8_snapshot_external_core_regs(struct kgsl_device *device,
 			struct kgsl_snapshot *snapshot)
 {
+	const struct gen8_snapshot_block_list *gen8_snapshot_block_list =
+		to_gen8_core(ADRENO_DEVICE(device))->gen8_snapshot_block_list;
 	const u32 **external_core_regs;
 	u32 i, num_external_core_regs;
-	const struct adreno_gen8_core *gpucore = to_gen8_core(ADRENO_DEVICE(device));
 
-	gen8_snapshot_block_list = gpucore->gen8_snapshot_block_list;
 	external_core_regs = gen8_snapshot_block_list->external_core_regs;
 	num_external_core_regs = gen8_snapshot_block_list->num_external_core_regs;
 
@@ -2047,6 +2067,8 @@ void gen8_snapshot_external_core_regs(struct kgsl_device *device,
 static bool gen8_snapshot_cp_indexed_regs(struct kgsl_device *device,
 			struct kgsl_snapshot *snapshot)
 {
+	const struct gen8_snapshot_block_list *gen8_snapshot_block_list =
+		to_gen8_core(ADRENO_DEVICE(device))->gen8_snapshot_block_list;
 	bool ret = true;
 	int i;
 
@@ -2066,6 +2088,8 @@ static bool gen8_snapshot_cp_indexed_regs(struct kgsl_device *device,
 static bool gen8_snapshot_pc_indexed_regs(struct kgsl_device *device,
 			struct kgsl_snapshot *snapshot)
 {
+	const struct gen8_snapshot_block_list *gen8_snapshot_block_list =
+		to_gen8_core(ADRENO_DEVICE(device))->gen8_snapshot_block_list;
 	struct adreno_device *adreno_dev = ADRENO_DEVICE(device);
 	bool ret = true;
 	int i;
@@ -2097,13 +2121,14 @@ static bool gen8_snapshot_pc_indexed_regs(struct kgsl_device *device,
 void gen8_snapshot(struct adreno_device *adreno_dev,
 		struct kgsl_snapshot *snapshot)
 {
+	const struct gen8_snapshot_block_list *gen8_snapshot_block_list =
+		to_gen8_core(adreno_dev)->gen8_snapshot_block_list;
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
+	struct gen8_device *gen8_dev = to_gen8_device(adreno_dev);
 	u32 i, slice_mask;
-	const struct adreno_gen8_core *gpucore = to_gen8_core(ADRENO_DEVICE(device));
 	int is_current_rt;
 
-	gen8_crashdump_timedout = false;
-	gen8_snapshot_block_list = gpucore->gen8_snapshot_block_list;
+	gen8_dev->crashdump_timedout = false;
 
 	/* External core and CX MISC regs are dumped in the beginning of gmu snapshot */
 	if (!gmu_core_isenabled(device)) {
@@ -2251,6 +2276,7 @@ err:
 
 void gen8_crashdump_init(struct adreno_device *adreno_dev)
 {
+	struct gen8_device *gen8_dev = to_gen8_device(adreno_dev);
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 	int ret;
 	u64 capturescript_regs_pages =
@@ -2258,12 +2284,12 @@ void gen8_crashdump_init(struct adreno_device *adreno_dev)
 		 adreno_is_gen8_1_0(adreno_dev) ||
 		adreno_is_gen8_11_x(adreno_dev)) ? 400 : 200);
 
-	ret = adreno_allocate_global(device, &gen8_capturescript,
+	ret = adreno_allocate_global(device, &gen8_dev->capturescript,
 		50 * PAGE_SIZE, 0, KGSL_MEMFLAGS_GPUREADONLY,
 		KGSL_MEMDESC_PRIVILEGED, "capturescript");
 
 	if (!ret)
-		ret = adreno_allocate_global(device, &gen8_crashdump_registers,
+		ret = adreno_allocate_global(device, &gen8_dev->crashdump_registers,
 			capturescript_regs_pages * PAGE_SIZE, 0, 0,
 			KGSL_MEMDESC_PRIVILEGED, "capturescript_regs");
 

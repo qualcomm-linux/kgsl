@@ -13,7 +13,6 @@
 #include "kgsl_sharedmem.h"
 
 struct dentry *kgsl_debugfs_dir, *mempools_debugfs;
-static struct dentry *proc_d_debugfs;
 
 static void kgsl_qdss_gfx_register_probe(struct kgsl_device *device)
 {
@@ -124,6 +123,7 @@ void kgsl_pool_init_debugfs(struct dentry *pool_debugfs,
 void kgsl_device_debugfs_init(struct kgsl_device *device)
 {
 	struct dentry *snapshot_dir;
+	char target[32];
 
 	if (IS_ERR_OR_NULL(kgsl_debugfs_dir))
 		return;
@@ -134,13 +134,59 @@ void kgsl_device_debugfs_init(struct kgsl_device *device)
 	debugfs_create_file("globals", 0444, device->d_debugfs, device,
 		&globals_fops);
 
-	snapshot_dir = debugfs_create_dir("snapshot", kgsl_debugfs_dir);
+	snapshot_dir = debugfs_create_dir("snapshot", device->d_debugfs);
 	debugfs_create_file("break_isdb", 0644, snapshot_dir, device,
 		&_isdb_fops);
+
+	/* Keep kgsl/snapshot as a link to kgsl-3d0/snapshot for existing users */
+	if (!device->id) {
+		snprintf(target, sizeof(target), "%s/snapshot", device->name);
+		debugfs_create_symlink("snapshot", kgsl_debugfs_dir, target);
+	}
+
+	/* The proc/<pid> directories of the processes that use the device */
+	device->proc_debugfs = debugfs_create_dir("proc", device->d_debugfs);
+	if (IS_ERR(device->proc_debugfs))
+		device->proc_debugfs = NULL;
+
+	/* Keep kgsl/proc as a link to kgsl-3d0/proc for existing users */
+	if (!device->id) {
+		snprintf(target, sizeof(target), "%s/proc", device->name);
+		debugfs_create_symlink("proc", kgsl_debugfs_dir, target);
+	}
 }
 
 void kgsl_device_debugfs_close(struct kgsl_device *device)
 {
+	struct kgsl_process_private *p;
+
+	if (!device->id && !IS_ERR_OR_NULL(kgsl_debugfs_dir)) {
+		struct dentry *link = debugfs_lookup("snapshot", kgsl_debugfs_dir);
+
+		debugfs_remove(link);
+		dput(link);
+
+		link = debugfs_lookup("proc", kgsl_debugfs_dir);
+		debugfs_remove(link);
+		dput(link);
+	}
+
+	/*
+	 * Removing the proc directory also removes the directories of the
+	 * processes that still use the device. Clear their debug_root, under
+	 * process_mutex like the creation and the removal of these directories,
+	 * so that destroying such a process later doesn't remove its directory
+	 * again.
+	 */
+	mutex_lock(&kgsl_driver.process_mutex);
+	debugfs_remove_recursive(device->proc_debugfs);
+	device->proc_debugfs = NULL;
+	list_for_each_entry(p, &kgsl_driver.process_list, list) {
+		if (p->device == device)
+			p->debug_root = NULL;
+	}
+	mutex_unlock(&kgsl_driver.process_mutex);
+
 	debugfs_remove_recursive(device->d_debugfs);
 }
 
@@ -308,13 +354,11 @@ static const struct seq_operations process_mem_seq_fops = {
 static int process_mem_open(struct inode *inode, struct file *file)
 {
 	int ret;
-	pid_t pid = (pid_t) (unsigned long) inode->i_private;
 	struct seq_file *s = NULL;
-	struct kgsl_process_private *private = NULL;
+	struct kgsl_process_private *private = inode->i_private;
 
-	private = kgsl_process_private_find(pid);
-
-	if (!private)
+	/* Fails if the process is being destroyed */
+	if (!kgsl_process_private_get(private))
 		return -ENODEV;
 
 	ret = seq_open(file, &process_mem_seq_fops);
@@ -368,13 +412,11 @@ static int vbo_print(struct seq_file *s, void *unused)
 
 static int vbo_open(struct inode *inode, struct file *file)
 {
-	pid_t pid = (pid_t) (unsigned long) inode->i_private;
-	struct kgsl_process_private *private;
+	struct kgsl_process_private *private = inode->i_private;
 	int ret;
 
-	private = kgsl_process_private_find(pid);
-
-	if (!private)
+	/* Fails if the process is being destroyed */
+	if (!kgsl_process_private_get(private))
 		return -ENODEV;
 
 	ret = single_open(file, vbo_print, private);
@@ -398,17 +440,21 @@ static const struct file_operations vbo_fops = {
  *
  * kgsl_process_init_debugfs() is called at the time of creating the
  * process struct when a process opens kgsl device for the first time.
- * This function is not fatal - all we do is print a warning message if
- * the files can't be created
+ * It creates the files of the process under the proc directory of its
+ * device. This function is not fatal - all we do is print a warning
+ * message if the files can't be created
  */
 void kgsl_process_init_debugfs(struct kgsl_process_private *private)
 {
 	unsigned char name[16];
 	struct dentry *dentry;
 
+	if (!private->device->proc_debugfs)
+		return;
+
 	snprintf(name, sizeof(name), "%d", pid_nr(private->pid));
 
-	private->debug_root = debugfs_create_dir(name, proc_d_debugfs);
+	private->debug_root = debugfs_create_dir(name, private->device->proc_debugfs);
 
 	if (IS_ERR(private->debug_root)) {
 		WARN_ONCE("Unable to create debugfs dir for %s\n", name);
@@ -416,14 +462,12 @@ void kgsl_process_init_debugfs(struct kgsl_process_private *private)
 		return;
 	}
 
-	dentry = debugfs_create_file("mem", 0444, private->debug_root,
-		(void *) ((unsigned long) pid_nr(private->pid)), &process_mem_fops);
+	dentry = debugfs_create_file("mem", 0444, private->debug_root, private, &process_mem_fops);
 
 	if (IS_ERR(dentry))
 		WARN_ONCE("Unable to create 'mem' file for %s\n", name);
 
-	debugfs_create_file("vbos", 0444, private->debug_root,
-		(void *) ((unsigned long) pid_nr(private->pid)), &vbo_fops);
+	debugfs_create_file("vbos", 0444, private->debug_root, private, &vbo_fops);
 }
 
 void kgsl_core_debugfs_init(void)
@@ -435,8 +479,6 @@ void kgsl_core_debugfs_init(void)
 		return;
 
 	debug_dir = debugfs_create_dir("debug", kgsl_debugfs_dir);
-
-	proc_d_debugfs = debugfs_create_dir("proc", kgsl_debugfs_dir);
 
 	debugfs_create_bool("strict_memory", 0644, debug_dir,
 		&kgsl_sharedmem_noretry_flag);

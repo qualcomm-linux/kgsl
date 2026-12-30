@@ -78,6 +78,13 @@ struct gen8_gmu_device {
 	struct gen8_dcvs_table dcvs_table;
 	/** @dcvs_cmdbuf: Pointer to the table to pass DCVS data to GMU */
 	u32 *dcvs_cmdbuf;
+	/**
+	 * @perf_table_cmd: The perf table HFI command, either hfi_table_cmd or
+	 * hfi_dcvstable_cmd. The current max size of either is 165 dwords.
+	 */
+	u32 perf_table_cmd[200];
+	/** @limits_mit_cmd: The limits mitigation table HFI command */
+	struct hfi_table_cmd *limits_mit_cmd;
 	/** @gmu_scaling_cmdbuf: Pointer to the table to pass GMU power levels */
 	u32 *gmu_scaling_cmdbuf;
 };

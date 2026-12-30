@@ -40,11 +40,6 @@ static unsigned int _context_queue_wait = 10000;
 static unsigned int _fault_throttle_time = 2000;
 static unsigned int _fault_throttle_burst = 3;
 
-/* Use a kmem cache to speed up allocations for dispatcher jobs */
-static struct kmem_cache *jobs_cache;
-/* Use a kmem cache to speed up allocations for inflight command objects */
-static struct kmem_cache *obj_cache;
-
 inline bool adreno_hwsched_context_queue_enabled(struct adreno_device *adreno_dev)
 {
 	return test_bit(ADRENO_HWSCHED_CONTEXT_QUEUE, &adreno_dev->hwsched.flags);
@@ -344,7 +339,7 @@ void adreno_hwsched_retire_cmdlist_obj(struct adreno_device *adreno_dev,
 	struct adreno_hwsched *hwsched = &adreno_dev->hwsched;
 
 	list_del_init(&obj->node);
-	kmem_cache_free(obj_cache, obj);
+	kmem_cache_free(hwsched->obj_cache, obj);
 	hwsched->inflight--;
 }
 
@@ -777,7 +772,7 @@ static int hwsched_queue_context(struct adreno_device *adreno_dev,
 	if (!_kgsl_context_get(&drawctxt->base))
 		return 0;
 
-	job = kmem_cache_alloc(jobs_cache, GFP_ATOMIC);
+	job = kmem_cache_alloc(hwsched->jobs_cache, GFP_ATOMIC);
 	if (!job) {
 		kgsl_context_put(&drawctxt->base);
 		return -ENOMEM;
@@ -838,7 +833,7 @@ static int hwsched_sendcmd(struct adreno_device *adreno_dev,
 	int is_current_rt = rt_task(current);
 	int nice = task_nice(current);
 
-	obj = kmem_cache_alloc(obj_cache, GFP_KERNEL);
+	obj = kmem_cache_alloc(hwsched->obj_cache, GFP_KERNEL);
 	if (!obj)
 		return -ENOMEM;
 
@@ -894,7 +889,7 @@ static int hwsched_sendcmd(struct adreno_device *adreno_dev,
 
 		/* If this MARKER object is already retired, we can destroy it here */
 		if ((test_bit(CMDOBJ_MARKER_EXPIRED, &cmdobj->priv))) {
-			kmem_cache_free(obj_cache, obj);
+			kmem_cache_free(hwsched->obj_cache, obj);
 			kgsl_drawobj_destroy(drawobj);
 			goto done;
 		}
@@ -913,7 +908,7 @@ done:
 		sched_set_normal(current, nice);
 	kgsl_mutex_unlock(&device->mutex);
 	if (ret)
-		kmem_cache_free(obj_cache, obj);
+		kmem_cache_free(hwsched->obj_cache, obj);
 
 	return ret;
 }
@@ -1028,7 +1023,7 @@ static void hwsched_handle_jobs_list(struct adreno_device *adreno_dev,
 
 		if (kgsl_context_is_bad(&job->drawctxt->base)) {
 			kgsl_context_put(&job->drawctxt->base);
-			kmem_cache_free(jobs_cache, job);
+			kmem_cache_free(hwsched->jobs_cache, job);
 			continue;
 		}
 
@@ -1042,7 +1037,7 @@ static void hwsched_handle_jobs_list(struct adreno_device *adreno_dev,
 		 */
 		if (test_and_set_bit(job->drawctxt->base.id, map)) {
 			kgsl_context_put(&job->drawctxt->base);
-			kmem_cache_free(jobs_cache, job);
+			kmem_cache_free(hwsched->jobs_cache, job);
 			continue;
 		}
 
@@ -1054,7 +1049,7 @@ static void hwsched_handle_jobs_list(struct adreno_device *adreno_dev,
 		 */
 		if (!ret || ret == -ENOENT) {
 			kgsl_context_put(&job->drawctxt->base);
-			kmem_cache_free(jobs_cache, job);
+			kmem_cache_free(hwsched->jobs_cache, job);
 			continue;
 		}
 
@@ -1407,7 +1402,7 @@ static int adreno_hwsched_queue_cmds(struct kgsl_device_private *dev_priv,
 	/* wait for the suspend gate */
 	wait_for_completion(&device->halt_gate);
 
-	job = kmem_cache_alloc(jobs_cache, GFP_KERNEL);
+	job = kmem_cache_alloc(hwsched->jobs_cache, GFP_KERNEL);
 	if (!job)
 		return -ENOMEM;
 
@@ -1418,7 +1413,7 @@ static int adreno_hwsched_queue_cmds(struct kgsl_device_private *dev_priv,
 	ret = _check_context_state_to_queue_cmds(drawctxt, count);
 	if (ret) {
 		spin_unlock(&drawctxt->lock);
-		kmem_cache_free(jobs_cache, job);
+		kmem_cache_free(hwsched->jobs_cache, job);
 		return ret;
 	}
 
@@ -1436,7 +1431,7 @@ static int adreno_hwsched_queue_cmds(struct kgsl_device_private *dev_priv,
 		 */
 		if (timestamp_cmp(drawctxt->timestamp, user_ts) >= 0) {
 			spin_unlock(&drawctxt->lock);
-			kmem_cache_free(jobs_cache, job);
+			kmem_cache_free(hwsched->jobs_cache, job);
 			return -ERANGE;
 		}
 	}
@@ -1450,11 +1445,11 @@ static int adreno_hwsched_queue_cmds(struct kgsl_device_private *dev_priv,
 					timestamp, user_ts);
 			if (ret == 1) {
 				spin_unlock(&drawctxt->lock);
-				kmem_cache_free(jobs_cache, job);
+				kmem_cache_free(hwsched->jobs_cache, job);
 				return 0;
 			} else if (ret) {
 				spin_unlock(&drawctxt->lock);
-				kmem_cache_free(jobs_cache, job);
+				kmem_cache_free(hwsched->jobs_cache, job);
 				return ret;
 			}
 			break;
@@ -1464,7 +1459,7 @@ static int adreno_hwsched_queue_cmds(struct kgsl_device_private *dev_priv,
 						timestamp, user_ts);
 			if (ret) {
 				spin_unlock(&drawctxt->lock);
-				kmem_cache_free(jobs_cache, job);
+				kmem_cache_free(hwsched->jobs_cache, job);
 				return ret;
 			}
 			break;
@@ -1477,7 +1472,7 @@ static int adreno_hwsched_queue_cmds(struct kgsl_device_private *dev_priv,
 						user_ts);
 			if (ret) {
 				spin_unlock(&drawctxt->lock);
-				kmem_cache_free(jobs_cache, job);
+				kmem_cache_free(hwsched->jobs_cache, job);
 				return ret;
 			}
 			break;
@@ -1486,7 +1481,7 @@ static int adreno_hwsched_queue_cmds(struct kgsl_device_private *dev_priv,
 			break;
 		default:
 			spin_unlock(&drawctxt->lock);
-			kmem_cache_free(jobs_cache, job);
+			kmem_cache_free(hwsched->jobs_cache, job);
 			return -EINVAL;
 		}
 
@@ -1503,7 +1498,7 @@ static int adreno_hwsched_queue_cmds(struct kgsl_device_private *dev_priv,
 		adreno_hwsched_issuecmds(adreno_dev);
 
 	} else
-		kmem_cache_free(jobs_cache, job);
+		kmem_cache_free(hwsched->jobs_cache, job);
 
 	if (test_and_clear_bit(ADRENO_CONTEXT_FAULT, &context->priv))
 		return -EPROTO;
@@ -1630,7 +1625,7 @@ static void retire_drawobj_list(struct adreno_device *adreno_dev)
 
 		list_del_init(&obj->node);
 
-		kmem_cache_free(obj_cache, obj);
+		kmem_cache_free(hwsched->obj_cache, obj);
 
 		hwsched->inflight--;
 	}
@@ -1772,8 +1767,8 @@ static void adreno_hwsched_dispatcher_close(struct adreno_device *adreno_dev)
 
 	adreno_set_dispatch_ops(adreno_dev, NULL);
 
-	kmem_cache_destroy(jobs_cache);
-	kmem_cache_destroy(obj_cache);
+	kmem_cache_destroy(hwsched->jobs_cache);
+	kmem_cache_destroy(hwsched->obj_cache);
 
 	sysfs_remove_files(&device->dev->kobj, _hwsched_attr_list);
 
@@ -2506,8 +2501,9 @@ static void hwsched_lsr_timer(struct timer_list *t)
 {
 	struct adreno_hwsched *hwsched = container_of(t, struct adreno_hwsched,
 					lsr_timer);
+	struct adreno_device *adreno_dev = container_of(hwsched, struct adreno_device, hwsched);
 
-	kgsl_schedule_work(&hwsched->lsr_check_ws);
+	kgsl_device_schedule_work(KGSL_DEVICE(adreno_dev), &hwsched->lsr_check_ws);
 }
 
 int adreno_hwsched_init(struct adreno_device *adreno_dev,
@@ -2516,6 +2512,7 @@ int adreno_hwsched_init(struct adreno_device *adreno_dev,
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 	struct adreno_hwsched *hwsched = &adreno_dev->hwsched;
 	struct adreno_hwsched_hw_fence *hwf = &adreno_dev->hwsched.hw_fence;
+	char name[64];
 	int i;
 
 	memset(hwsched, 0, sizeof(*hwsched));
@@ -2524,18 +2521,32 @@ int adreno_hwsched_init(struct adreno_device *adreno_dev,
 	if (!hwsched->ctxt_bad)
 		return -ENOMEM;
 
-	adreno_dev->scheduler_worker = kgsl_kthread_run_worker(0, "kgsl_hwsched");
+	adreno_dev->scheduler_worker = kgsl_kthread_run_worker(0, "%s",
+		kgsl_per_device_name(name, TASK_COMM_LEN, "kgsl_hwsched", device->id));
 	if (IS_ERR(adreno_dev->scheduler_worker)) {
 		kfree(hwsched->ctxt_bad);
 		return PTR_ERR(adreno_dev->scheduler_worker);
 	}
 
+	snprintf(name, sizeof(name), "adreno_dispatch_job%u", device->id);
+	hwsched->jobs_cache = kmem_cache_create(name,
+		sizeof(struct adreno_dispatch_job),
+		__alignof__(struct adreno_dispatch_job), 0, NULL);
+	snprintf(name, sizeof(name), "cmd_list_obj%u", device->id);
+	hwsched->obj_cache = kmem_cache_create(name,
+		sizeof(struct cmd_list_obj),
+		__alignof__(struct cmd_list_obj), 0, NULL);
+	if (!hwsched->jobs_cache || !hwsched->obj_cache) {
+		kmem_cache_destroy(hwsched->obj_cache);
+		kmem_cache_destroy(hwsched->jobs_cache);
+		kthread_destroy_worker(adreno_dev->scheduler_worker);
+		kfree(hwsched->ctxt_bad);
+		return -ENOMEM;
+	}
+
 	mutex_init(&hwsched->mutex);
 
 	kthread_init_work(&adreno_dev->scheduler_work, adreno_hwsched_work);
-
-	jobs_cache = KMEM_CACHE(adreno_dispatch_job, 0);
-	obj_cache = KMEM_CACHE(cmd_list_obj, 0);
 
 	INIT_LIST_HEAD(&hwsched->cmd_list);
 
@@ -2708,7 +2719,7 @@ static int hwsched_idle(struct adreno_device *adreno_dev)
 				msecs_to_jiffies(ADRENO_IDLE_TIMEOUT));
 		if (ret == 0) {
 			ret = -ETIMEDOUT;
-			WARN(1, "hwsched halt timeout\n");
+			dev_WARN(device->dev, "hwsched halt timeout\n");
 		} else if (ret < 0) {
 			dev_err(device->dev, "hwsched halt failed %d\n", ret);
 		} else {
@@ -2773,6 +2784,7 @@ void adreno_hwsched_register_hw_fence(struct adreno_device *adreno_dev)
 {
 	struct adreno_hwsched *hwsched = &adreno_dev->hwsched;
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
+	char name[64];
 	int ret;
 
 	if (!ADRENO_FEATURE(adreno_dev, ADRENO_HW_FENCE))
@@ -2781,8 +2793,17 @@ void adreno_hwsched_register_hw_fence(struct adreno_device *adreno_dev)
 	if (test_bit(ADRENO_HWSCHED_HW_FENCE, &hwsched->flags))
 		return;
 
-	if (kgsl_hw_fence_init(device))
+	snprintf(name, sizeof(name), "adreno_hw_fence_entry%u", device->id);
+	hwsched->hw_fence_cache = kmem_cache_create(name,
+		sizeof(struct adreno_hw_fence_entry),
+		__alignof__(struct adreno_hw_fence_entry), 0, NULL);
+	if (!hwsched->hw_fence_cache) {
+		dev_err(device->dev, "Failed to create HW fence cache\n");
 		return;
+	}
+
+	if (kgsl_hw_fence_init(device))
+		goto err_destroy_cache;
 
 	/*
 	 * We need to set up the memory descriptor with the physical address of the Tx/Rx Queues so
@@ -2798,12 +2819,15 @@ void adreno_hwsched_register_hw_fence(struct adreno_device *adreno_dev)
 			ret);
 		kgsl_hw_fence_close(device);
 		memset(&hwsched->hw_fence.md, 0x0, sizeof(hwsched->hw_fence.md));
-		return;
+		goto err_destroy_cache;
 	}
 
-	hwsched->hw_fence_cache = KMEM_CACHE(adreno_hw_fence_entry, 0);
-
 	set_bit(ADRENO_HWSCHED_HW_FENCE, &hwsched->flags);
+	return;
+
+err_destroy_cache:
+	kmem_cache_destroy(hwsched->hw_fence_cache);
+	hwsched->hw_fence_cache = NULL;
 }
 
 int adreno_hwsched_wait_ack_completion(struct adreno_device *adreno_dev,
@@ -2813,7 +2837,7 @@ int adreno_hwsched_wait_ack_completion(struct adreno_device *adreno_dev,
 	int rc;
 	/* Only allow a single log in a second */
 	static DEFINE_RATELIMIT_STATE(_rs, HZ, 1);
-	static u32 unprocessed, processed;
+	struct adreno_hwsched *hwsched = &adreno_dev->hwsched;
 	const struct adreno_gpudev *gpudev = ADRENO_GPU_DEVICE(adreno_dev);
 	u64 start, end;
 
@@ -2829,8 +2853,8 @@ int adreno_hwsched_wait_ack_completion(struct adreno_device *adreno_dev,
 		 * If an ack goes unprocessed, keep track of processed and unprocessed acks
 		 * because we may not log each unprocessed ack due to ratelimiting
 		 */
-		if (unprocessed)
-			processed++;
+		if (hwsched->ack_unprocessed)
+			hwsched->ack_processed++;
 		return 0;
 	}
 
@@ -2842,11 +2866,11 @@ int adreno_hwsched_wait_ack_completion(struct adreno_device *adreno_dev,
 	process_msgq(adreno_dev);
 	end = gpudev->read_alwayson(adreno_dev);
 	if (completion_done(&ack->complete)) {
-		unprocessed++;
+		hwsched->ack_unprocessed++;
 		if (__ratelimit(&_rs))
 			dev_err(dev, "Ack unprocessed for id:%d sequence=%d count=%d/%d ticks=0x%llx/0x%llx\n",
 				MSG_HDR_GET_ID(ack->sent_hdr), MSG_HDR_GET_SEQNUM(ack->sent_hdr),
-				unprocessed, processed, start, end);
+				hwsched->ack_unprocessed, hwsched->ack_processed, start, end);
 		return 0;
 	}
 

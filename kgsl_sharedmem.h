@@ -14,6 +14,7 @@
 
 struct kgsl_device;
 struct kgsl_process_private;
+struct kgsl_process_shared;
 
 /* Internal definitions for memdesc->priv */
 #define KGSL_MEMDESC_GUARD_PAGE BIT(0)
@@ -206,7 +207,9 @@ void kgsl_memdesc_init(struct kgsl_device *device,
 			struct kgsl_memdesc *memdesc, uint64_t flags);
 
 void kgsl_process_init_sysfs(struct kgsl_device *device,
-		struct kgsl_process_private *private);
+		struct kgsl_process_shared *shared, pid_t pid);
+
+void kgsl_process_uninit_sysfs(struct kgsl_process_shared *shared);
 
 int kgsl_sharedmem_init_sysfs(void);
 

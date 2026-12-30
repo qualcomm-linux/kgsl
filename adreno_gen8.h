@@ -85,7 +85,27 @@ struct gen8_device {
 	u32 slice_mask;
 	/** @tsense_work: Work struct for TSENSE suspend in parallel with GPU suspend */
 	struct work_struct tsense_work;
+	/** @capturescript: Memdesc for crash dump capture script */
+	struct kgsl_memdesc *capturescript;
+	/** @crashdump_registers: Memdesc for crash dump register buffer */
+	struct kgsl_memdesc *crashdump_registers;
+	/** @cd_reg_end: Pointer to end of crash dump register data */
+	u32 *cd_reg_end;
+	/** @crashdump_timedout: Flag if crash dump timed out */
+	bool crashdump_timedout;
 };
+
+/**
+ * to_gen8_device - return the gen8_device struct for a given adreno_device
+ * @adreno_dev: An Adreno GPU device handle
+ *
+ * Returns:
+ * A pointer to the gen8_device struct
+ */
+static inline struct gen8_device *to_gen8_device(struct adreno_device *adreno_dev)
+{
+	return container_of(adreno_dev, struct gen8_device, adreno_dev);
+}
 
 /**
  * struct gen8_pwrup_extlist - container for a powerup external reglist

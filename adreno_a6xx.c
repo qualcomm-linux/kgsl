@@ -9,7 +9,6 @@
 #include <linux/io.h>
 #include <linux/of.h>
 #include <linux/of_fdt.h>
-#include <linux/of_device.h>
 #include <soc/qcom/of_common.h>
 #include <linux/version.h>
 #if (KERNEL_VERSION(6, 17, 0) <= LINUX_VERSION_CODE)
@@ -2022,15 +2021,17 @@ int a6xx_probe_common(struct platform_device *pdev,
 static int a6xx_probe(struct platform_device *pdev,
 		u32 chipid, const struct adreno_gpu_core *gpucore)
 {
+	struct a6xx_device *a6xx_dev;
 	struct adreno_device *adreno_dev;
 	struct kgsl_device *device;
 	struct platform_device *gmu_wrapper_pdev;
 	int ret;
 
-	adreno_dev = (struct adreno_device *)
-		of_device_get_match_data(&pdev->dev);
+	a6xx_dev = devm_kzalloc(&pdev->dev, sizeof(*a6xx_dev), GFP_KERNEL);
+	if (!a6xx_dev)
+		return -ENOMEM;
 
-	memset(adreno_dev, 0, sizeof(*adreno_dev));
+	adreno_dev = &a6xx_dev->adreno_dev;
 
 	adreno_dev->irq_mask = A6XX_INT_MASK;
 
@@ -2047,7 +2048,7 @@ static int a6xx_probe(struct platform_device *pdev,
 	 * for such targets. To handle the first case, add the "gmu" block to
 	 * the regmap if the wrapper device is present.
 	 */
-	gmu_wrapper_pdev = get_gmu_wrapper_pdev();
+	gmu_wrapper_pdev = get_gmu_wrapper_pdev(pdev->dev.of_node);
 
 	if (gmu_wrapper_pdev) {
 		struct resource *res;

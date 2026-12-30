@@ -42,8 +42,6 @@
  */
 #define GMU_BUF_ADDR(md) ((md.gmuaddr) + (md.size >> 1))
 
-struct pending_cmd gen8_hw_fence_ack;
-
 struct gen8_hwsched_hfi *to_gen8_hwsched_hfi(
 	struct adreno_device *adreno_dev)
 {
@@ -997,10 +995,9 @@ static void process_hw_fence_ack(struct adreno_device *adreno_dev, u32 *rcvd)
 	spin_lock(&hwf->lock);
 
 	/* If this ack is being waited on, we don't need to touch the unack count */
-	if (gen8_hw_fence_ack.sent_hdr &&
-	    CMP_HFI_ACK_HDR(gen8_hw_fence_ack.sent_hdr, rcvd[1])) {
+	if (hfi->hw_fence_ack.sent_hdr && CMP_HFI_ACK_HDR(hfi->hw_fence_ack.sent_hdr, rcvd[1])) {
 		spin_unlock(&hwf->lock);
-		complete(&gen8_hw_fence_ack.complete);
+		complete(&hfi->hw_fence_ack.complete);
 		return;
 	}
 
@@ -1351,7 +1348,10 @@ int gen8_hwsched_hfi_init(struct adreno_device *adreno_dev)
 	}
 
 	if (IS_ERR_OR_NULL(hw_hfi->f2h_task)) {
-		hw_hfi->f2h_task = kthread_run(hfi_f2h_main, adreno_dev, "gmu_f2h");
+		char name[TASK_COMM_LEN];
+
+		hw_hfi->f2h_task = kthread_run(hfi_f2h_main, adreno_dev, "%s",
+			kgsl_per_device_name(name, TASK_COMM_LEN, "gmu_f2h", device->id));
 		if (!IS_ERR(hw_hfi->f2h_task))
 			sched_set_fifo(hw_hfi->f2h_task);
 	}
@@ -2285,10 +2285,10 @@ static void warmboot_init_message_record_bitmask(struct adreno_device *adreno_de
 static int gen8_hfi_send_thermal_feature_ctrl(struct adreno_device *adreno_dev)
 {
 	const struct adreno_gen8_core *gen8_core = to_gen8_core(adreno_dev);
-	struct hfi_therm_profile_ctrl *therm;
+	const struct hfi_therm_profile_ctrl *therm;
 	const struct therm_tsens_en_cfg *tsens_en_cfg;
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
-	static struct hfi_thermaltable_cmd cmd = {0};
+	struct hfi_thermaltable_cmd *cmd = &(to_gen8_hwsched_hfi(adreno_dev)->therm_cmd);
 	u32 tsens_en_bits;
 	int ret;
 
@@ -2309,23 +2309,22 @@ static int gen8_hfi_send_thermal_feature_ctrl(struct adreno_device *adreno_dev)
 				"Invalid temperature sensor count %u\n", tsens_en_bits);
 		return -EINVAL;
 	}
-	/* Set a bit for each temperature sensor */
-	therm->tsens_en = BIT(tsens_en_bits) - 1;
-
 	ret = gen8_hfi_send_feature_ctrl(adreno_dev, HFI_FEATURE_THERMAL, 1, 0);
 	if (ret)
 		return ret;
 
-	if (cmd.version == 0) {
-		ret = CMD_MSG_HDR(cmd, H2F_MSG_THERM_TBL);
+	if (cmd->version == 0) {
+		ret = CMD_MSG_HDR(*cmd, H2F_MSG_THERM_TBL);
 		if (ret)
 			return ret;
 
-		cmd.version = 1;
-		memcpy(&cmd.ctrl, therm, sizeof(*therm));
+		cmd->version = 1;
+		memcpy(&cmd->ctrl, therm, sizeof(*therm));
+		/* Set a bit for each temperature sensor */
+		cmd->ctrl.tsens_en = BIT(tsens_en_bits) - 1;
 	}
 
-	return gen8_hfi_send_generic_req(adreno_dev, &cmd, sizeof(cmd));
+	return gen8_hfi_send_generic_req(adreno_dev, cmd, sizeof(*cmd));
 }
 
 static int gen8_hwsched_build_dcvs_table(struct adreno_device *adreno_dev)
@@ -2942,8 +2941,11 @@ static void gen8_hwsched_hw_fence_timeout(struct work_struct *work)
 static void gen8_hwsched_hw_fence_timer(struct timer_list *t)
 {
 	struct gen8_hwsched_hfi *hfi = kgsl_timer_container_of(hfi, t, hw_fence_timer);
+	struct gen8_hwsched_device *gen8_hw_dev = container_of(hfi, struct gen8_hwsched_device,
+						hwsched_hfi);
+	struct adreno_device *adreno_dev = &gen8_hw_dev->gen8_dev.adreno_dev;
 
-	kgsl_schedule_work(&hfi->hw_fence_ws);
+	kgsl_device_schedule_work(KGSL_DEVICE(adreno_dev), &hfi->hw_fence_ws);
 }
 
 int gen8_hwsched_hfi_probe(struct adreno_device *adreno_dev)
@@ -3473,6 +3475,7 @@ int gen8_send_hw_fence_hfi_wait_ack(struct adreno_device *adreno_dev,
 	struct adreno_hw_fence_entry *entry, u64 flags)
 {
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
+	struct gen8_hwsched_hfi *hfi = to_gen8_hwsched_hfi(adreno_dev);
 	struct adreno_hwsched_hw_fence *hwf = &adreno_dev->hwsched.hw_fence;
 	int ret = 0;
 	u32 seqnum;
@@ -3483,13 +3486,13 @@ int gen8_send_hw_fence_hfi_wait_ack(struct adreno_device *adreno_dev,
 
 	spin_lock(&hwf->lock);
 
-	init_completion(&gen8_hw_fence_ack.complete);
+	init_completion(&hfi->hw_fence_ack.complete);
 
 	entry->cmd.flags |= flags;
 	seqnum = atomic_inc_return(&hwf->seqnum);
 	entry->cmd.hdr = MSG_HDR_SET_SEQNUM_SIZE(entry->cmd.hdr, seqnum, sizeof(entry->cmd) >> 2);
 
-	gen8_hw_fence_ack.sent_hdr = entry->cmd.hdr;
+	hfi->hw_fence_ack.sent_hdr = entry->cmd.hdr;
 
 	/*
 	 * We don't need to increment the unack count here as we are waiting for the ack for
@@ -3503,17 +3506,17 @@ int gen8_send_hw_fence_hfi_wait_ack(struct adreno_device *adreno_dev,
 		goto done;
 
 	ret = adreno_hwsched_wait_ack_completion(adreno_dev,
-		GMU_PDEV_DEV(device), &gen8_hw_fence_ack,
+		GMU_PDEV_DEV(device), &hfi->hw_fence_ack,
 		gen8_hwsched_process_msgq);
 	if (ret)
 		goto done;
 
-	ret = _check_hw_fence_ack_failure(device, gen8_hw_fence_ack.results);
+	ret = _check_hw_fence_ack_failure(device, hfi->hw_fence_ack.results);
 	if (ret)
 		gmu_core_fault_snapshot(device, GMU_FAULT_HW_FENCE);
 
 done:
-	memset(&gen8_hw_fence_ack, 0x0, sizeof(gen8_hw_fence_ack));
+	memset(&hfi->hw_fence_ack, 0x0, sizeof(hfi->hw_fence_ack));
 	return ret;
 }
 
@@ -3811,17 +3814,20 @@ int gen8_hwsched_submit_drawobj(struct adreno_device *adreno_dev, struct kgsl_dr
 	struct hfi_submit_cmd *cmd;
 	struct adreno_submit_time time = {0};
 	struct adreno_context *drawctxt = ADRENO_CONTEXT(drawobj->context);
-	static void *cmdbuf;
+	struct adreno_hwsched *hwsched = &adreno_dev->hwsched;
+	void *cmdbuf;
 	struct gmu_context_queue_header *hdr = NULL;
 
-	if (cmdbuf == NULL) {
+	if (!hwsched->submit_cmdbuf) {
 		struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 
-		cmdbuf = devm_kzalloc(&device->pdev->dev, HFI_MAX_MSG_SIZE,
-				GFP_KERNEL);
-		if (!cmdbuf)
+		hwsched->submit_cmdbuf = devm_kzalloc(&device->pdev->dev,
+				HFI_MAX_MSG_SIZE, GFP_KERNEL);
+		if (!hwsched->submit_cmdbuf)
 			return -ENOMEM;
 	}
+
+	cmdbuf = hwsched->submit_cmdbuf;
 
 	ret = hfi_context_register(adreno_dev, drawobj->context);
 	if (ret)
@@ -3935,7 +3941,6 @@ int gen8_hwsched_send_recurring_cmdobj(struct adreno_device *adreno_dev,
 	struct kgsl_memobj_node *ib;
 	u32 cmd_sizebytes;
 	int ret;
-	static bool active;
 
 	if (adreno_gpu_halt(adreno_dev) || adreno_gpu_fault(adreno_dev))
 		return -EBUSY;
@@ -3964,13 +3969,13 @@ int gen8_hwsched_send_recurring_cmdobj(struct adreno_device *adreno_dev,
 		return -ENOMEM;
 
 	if (test_bit(CMDOBJ_RECURRING_START, &cmdobj->priv)) {
-		if (!active) {
+		if (!hwsched->recurring_active) {
 			ret = adreno_active_count_get(adreno_dev);
 			if (ret) {
 				kfree(cmd);
 				return ret;
 			}
-			active = true;
+			hwsched->recurring_active = true;
 		}
 		cmd->flags |= CMDBATCH_RECURRING_START;
 		populate_ibs(adreno_dev, cmd, cmdobj);
@@ -3982,7 +3987,7 @@ int gen8_hwsched_send_recurring_cmdobj(struct adreno_device *adreno_dev,
 	ret = hfi_context_register(adreno_dev, drawobj->context);
 	if (ret) {
 		adreno_active_count_put(adreno_dev);
-		active = false;
+		hwsched->recurring_active = false;
 		kfree(cmd);
 		return ret;
 	}
@@ -3995,7 +4000,7 @@ int gen8_hwsched_send_recurring_cmdobj(struct adreno_device *adreno_dev,
 
 	if (ret) {
 		adreno_active_count_put(adreno_dev);
-		active = false;
+		hwsched->recurring_active = false;
 		return ret;
 	}
 
@@ -4003,9 +4008,9 @@ int gen8_hwsched_send_recurring_cmdobj(struct adreno_device *adreno_dev,
 		adreno_hwsched_retire_cmdobj(hwsched, hwsched->recurring_cmdobj);
 		kgsl_delete_timer_sync(&hwsched->lsr_timer);
 		hwsched->recurring_cmdobj = NULL;
-		if (active)
+		if (hwsched->recurring_active)
 			adreno_active_count_put(adreno_dev);
-		active = false;
+		hwsched->recurring_active = false;
 		return ret;
 	}
 
@@ -4412,8 +4417,7 @@ u32 gen8_hwsched_preempt_count_get(struct adreno_device *adreno_dev)
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 	int ret, preempt_count = 0;
 
-	ret = gmu_core_get_vrb_register(device->gmu_core.vrb,
-			VRB_PREEMPT_COUNT_TOTAL, &preempt_count);
+	ret = gmu_core_get_vrb_register(device, VRB_PREEMPT_COUNT_TOTAL, &preempt_count);
 	if (ret)
 		return 0;
 
