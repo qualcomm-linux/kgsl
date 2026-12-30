@@ -31,6 +31,27 @@ static struct kgsl_snapshot_object objbuf[SNAPSHOT_OBJ_BUFSIZE];
 /* Pointer to the next open entry in the object list */
 static unsigned int objbufptr;
 
+static void release_objbuf_entries(struct kgsl_device *device)
+{
+	unsigned int i;
+
+	if (device->snapshot_atomic) {
+		objbufptr = 0;
+		return;
+	}
+
+	for (i = 0; i < objbufptr; i++) {
+		if (!objbuf[i].entry)
+			continue;
+
+		kgsl_memdesc_unmap(&objbuf[i].entry->memdesc);
+		kgsl_mem_entry_put(objbuf[i].entry);
+		objbuf[i].entry = NULL;
+	}
+
+	objbufptr = 0;
+}
+
 static inline int adreno_rb_ctxtswitch(struct adreno_device *adreno_dev,
 				   unsigned int *cmd)
 {
@@ -797,10 +818,6 @@ static void dump_object(struct kgsl_device *device, int obj,
 
 	kgsl_snapshot_add_section(device, KGSL_SNAPSHOT_SECTION_IB_V2,
 			snapshot, snapshot_ib, &metadata);
-	if (objbuf[obj].entry) {
-		kgsl_memdesc_unmap(&(objbuf[obj].entry->memdesc));
-		kgsl_mem_entry_put(objbuf[obj].entry);
-	}
 }
 
 /* setup_fault process - Find kgsl_process_private struct that caused the fault
@@ -1178,7 +1195,7 @@ void adreno_snapshot(struct kgsl_device *device, struct kgsl_snapshot *snapshot,
 
 	ib_max_objs = 0;
 	/* Reset the list of objects */
-	objbufptr = 0;
+	release_objbuf_entries(device);
 
 	snapshot_frozen_objsize = 0;
 
@@ -1211,7 +1228,7 @@ void adreno_snapshot(struct kgsl_device *device, struct kgsl_snapshot *snapshot,
 			adreno_dev->next_rb);
 
 	if (device->snapshot_atomic)
-		return;
+		goto out_release_objbuf;
 
 	/* Dump selected global buffers */
 	kgsl_snapshot_add_section(device, KGSL_SNAPSHOT_SECTION_GPU_OBJECT_V2,
@@ -1277,6 +1294,8 @@ void adreno_snapshot(struct kgsl_device *device, struct kgsl_snapshot *snapshot,
 			"GPU snapshot froze %zdKb of GPU buffers\n",
 			snapshot_frozen_objsize / 1024);
 
+out_release_objbuf:
+	release_objbuf_entries(device);
 }
 
 void adreno_snapshot_registers(struct kgsl_device *device,
