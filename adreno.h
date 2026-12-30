@@ -317,6 +317,7 @@ enum adreno_gpurev {
 	ADRENO_REV_GEN7_14_0 = ADRENO_GPUREV_VALUE(7, 14, 0),
 	ADRENO_REV_GEN7_11_0 = ADRENO_GPUREV_VALUE(7, 11, 0),
 	ADRENO_REV_GEN7_15_0 = ADRENO_GPUREV_VALUE(7, 15, 0),
+	ADRENO_REV_GEN7_16_0 = ADRENO_GPUREV_VALUE(7, 16, 0),
 	ADRENO_REV_GEN7_17_0 = ADRENO_GPUREV_VALUE(7, 17, 0),
 	ADRENO_REV_GEN8_0_0 = ADRENO_GPUREV_VALUE(8, 0, 0),
 	ADRENO_REV_GEN8_0_1 = ADRENO_GPUREV_VALUE(8, 0, 1),
@@ -624,6 +625,16 @@ struct adreno_gpu_core {
 	const struct kgsl_regmap_list *smmu_aperture;
 	/** @smmu_aperture_count: Number of registers in @smmu_aperture */
 	u32 smmu_aperture_count;
+	/**
+	 * @zap_pasid: Optional PAS id used to load and authenticate the zap shader.
+	 * If zero, the default GPU_PASID is used.
+	 */
+	u32 zap_pasid;
+	/**
+	 * @gx_rail_id: Optional cmd-db id of the Gx rail. If NULL, the
+	 * default "gfx.lvl" is used.
+	 */
+	const char *gx_rail_id;
 };
 
 /**
@@ -947,6 +958,10 @@ struct adreno_device {
 	u32 viz_flush_draw_count;
 	/** @viz_flush_prim_count: Prim count to flush visibility stream **/
 	u32 viz_flush_prim_count;
+	/** @gpu_model: model name of this GPU */
+	char gpu_model[32];
+	/** @vk_device_id: Vulkan device ID of this GPU */
+	u32 vk_device_id;
 };
 
 /* Time to wait for suspend recovery gate to complete */
@@ -1321,6 +1336,15 @@ void adreno_active_count_put(struct adreno_device *adreno_dev);
  */
 int adreno_populate_ctxt_record_size(struct adreno_device *adreno_dev);
 
+/*
+ * Return the cmd-db id of this GPU's Gx rail. Cores that do not set one
+ * use the default "gfx.lvl".
+ */
+static inline const char *adreno_gx_rail_id(struct adreno_device *adreno_dev)
+{
+	return adreno_dev->gpucore->gx_rail_id ?: "gfx.lvl";
+}
+
 #define ADRENO_TARGET(_name, _id) \
 static inline int adreno_is_##_name(struct adreno_device *adreno_dev) \
 { \
@@ -1522,6 +1546,7 @@ ADRENO_TARGET(gen7_13_0, ADRENO_REV_GEN7_13_0)
 ADRENO_TARGET(gen7_14_0, ADRENO_REV_GEN7_14_0)
 ADRENO_TARGET(gen7_11_0, ADRENO_REV_GEN7_11_0)
 ADRENO_TARGET(gen7_15_0, ADRENO_REV_GEN7_15_0)
+ADRENO_TARGET(gen7_16_0, ADRENO_REV_GEN7_16_0)
 ADRENO_TARGET(gen7_17_0, ADRENO_REV_GEN7_17_0)
 ADRENO_TARGET(gen8_0_0, ADRENO_REV_GEN8_0_0)
 ADRENO_TARGET(gen8_0_1, ADRENO_REV_GEN8_0_1)
@@ -1561,7 +1586,7 @@ static inline int adreno_is_gen7_2_x_family(struct adreno_device *adreno_dev)
 		adreno_is_gen7_5_0(adreno_dev) || adreno_is_gen7_6_0(adreno_dev) ||
 		adreno_is_gen7_9_x(adreno_dev) || adreno_is_gen7_14_0_family(adreno_dev) ||
 		adreno_is_gen7_11_0(adreno_dev) || adreno_is_gen7_15_0(adreno_dev) ||
-		adreno_is_gen7_13_0(adreno_dev);
+		adreno_is_gen7_13_0(adreno_dev) || adreno_is_gen7_16_0(adreno_dev);
 }
 
 static inline int adreno_is_gen8_11_x(struct adreno_device *adreno_dev)

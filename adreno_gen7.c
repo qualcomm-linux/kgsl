@@ -1869,6 +1869,8 @@ int gen7_probe_common(struct platform_device *pdev,
 		pwr->cx_cfg_gdsc_offset = GEN7_17_0_GPU_CC_CX_CFG_GDSCR;
 	else if (adreno_is_gen7_13_0(adreno_dev))
 		pwr->cx_cfg_gdsc_offset = GEN7_13_0_GPU_CC_CX_CFG_GDSCR;
+	else if (adreno_is_gen7_16_0(adreno_dev))
+		pwr->cx_cfg_gdsc_offset = GEN7_16_0_GPU_CC_CX_CFG_GDSCR;
 	else
 		pwr->cx_cfg_gdsc_offset = GEN7_GPU_CC_CX_CFG_GDSCR;
 
